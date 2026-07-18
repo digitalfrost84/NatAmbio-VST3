@@ -1,0 +1,73 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 24,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "core",
+      "displayName": "NatAmbio DSP core",
+      "binaryDir": "${sourceDir}/build/core",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "NATAMBIO_BUILD_TESTS": "ON",
+        "NATAMBIO_BUILD_VST3": "OFF"
+      }
+    },
+    {
+      "name": "vst3",
+      "displayName": "NatAmbio VST3",
+      "inherits": "core",
+      "binaryDir": "${sourceDir}/build/vst3",
+      "cacheVariables": {
+        "NATAMBIO_BUILD_VST3": "ON"
+      }
+    },
+    {
+      "name": "verification",
+      "displayName": "Offline DSP verification driver",
+      "inherits": "core",
+      "binaryDir": "${sourceDir}/build/verification",
+      "cacheVariables": {
+        "NATAMBIO_BUILD_VERIFICATION_DRIVER": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "core",
+      "configurePreset": "core",
+      "configuration": "Release"
+    },
+    {
+      "name": "vst3",
+      "configurePreset": "vst3",
+      "configuration": "Release"
+    },
+    {
+      "name": "verification",
+      "configurePreset": "verification",
+      "configuration": "Release"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "core",
+      "configurePreset": "core",
+      "configuration": "Release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "vst3",
+      "configurePreset": "vst3",
+      "configuration": "Release",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}

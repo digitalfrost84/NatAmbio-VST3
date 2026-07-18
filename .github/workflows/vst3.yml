@@ -1,0 +1,184 @@
+name: VST3
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-2022
+            platform: win64
+            test: ctest --test-dir build/vst3 -C Release --output-on-failure
+          - name: Linux
+            os: ubuntu-24.04
+            platform: linux-x86_64
+            test: xvfb-run -a ctest --test-dir build/vst3 -C Release --output-on-failure
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential cmake ninja-build pkg-config zip \
+            unzip \
+            libasound2-dev libfontconfig1-dev libfreetype6-dev \
+            libgl1-mesa-dev libglu1-mesa-dev libgtk-3-dev \
+            libjack-jackd2-dev libx11-dev libxcomposite-dev \
+            libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev \
+            libxrender-dev mesa-common-dev xvfb
+
+      - name: Configure Windows
+        if: runner.os == 'Windows'
+        run: >
+          cmake -S . -B build/vst3 -G "Visual Studio 17 2022" -A x64
+          -DNATAMBIO_BUILD_TESTS=ON
+          -DNATAMBIO_BUILD_VST3=ON
+          "-DNATAMBIO_VERSION=2026.7.17"
+          -DNATAMBIO_ENABLE_NATIVE_OPTIMIZATIONS=OFF
+          -DNATAMBIO_ENABLE_RT_DIAGNOSTICS=ON
+          -DNATAMBIO_MACOS_UNIVERSAL=ON
+
+      - name: Configure Unix
+        if: runner.os != 'Windows'
+        run: >
+          cmake -S . -B build/vst3 -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DNATAMBIO_BUILD_TESTS=ON
+          -DNATAMBIO_BUILD_VST3=ON
+          -DNATAMBIO_VERSION=2026.7.17
+          -DNATAMBIO_ENABLE_NATIVE_OPTIMIZATIONS=OFF
+          -DNATAMBIO_ENABLE_RT_DIAGNOSTICS=ON
+          -DNATAMBIO_MACOS_UNIVERSAL=ON
+
+      - name: Build
+        run: cmake --build build/vst3 --config Release --parallel
+
+      - name: Test
+        run: ${{ matrix.test }}
+
+      - name: Stage Windows archive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $stage = 'release-staging/NatAmbio-VST3-2026.7.17-win64'
+          New-Item -ItemType Directory -Force -Path $stage, "$stage/Assets/Fonts", "$stage/Assets/Screenshots" | Out-Null
+          Copy-Item -LiteralPath 'build/vst3/NatAmbio_artefacts/Release/VST3/NatAmbio.vst3' -Destination $stage -Recurse
+          Copy-Item -LiteralPath 'LICENSE', 'README.md' -Destination $stage
+          Copy-Item -LiteralPath 'LICENSES' -Destination $stage -Recurse
+          Copy-Item -LiteralPath 'Assets/Fonts/Inter-LICENSE.txt', 'Assets/Fonts/Recursive-LICENSE.txt' -Destination "$stage/Assets/Fonts"
+          Copy-Item -LiteralPath 'Assets/Screenshots/natambio-expanded.png', 'Assets/Screenshots/natambio-vst3.png' -Destination "$stage/Assets/Screenshots"
+          Copy-Item -LiteralPath 'docs' -Destination "$stage/docs" -Recurse
+          Compress-Archive -Path "$stage/*" -DestinationPath 'release-staging/NatAmbio-VST3-2026.7.17-win64.zip'
+
+      - name: Stage Linux archive
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          stage='release-staging/NatAmbio-VST3-2026.7.17-linux-x86_64'
+          mkdir -p "$stage/Assets/Fonts" "$stage/Assets/Screenshots"
+          cp -R build/vst3/NatAmbio_artefacts/Release/VST3/NatAmbio.vst3 "$stage/"
+          cp LICENSE README.md "$stage/"
+          cp -R LICENSES "$stage/"
+          cp Assets/Fonts/Inter-LICENSE.txt Assets/Fonts/Recursive-LICENSE.txt "$stage/Assets/Fonts/"
+          cp Assets/Screenshots/natambio-expanded.png Assets/Screenshots/natambio-vst3.png "$stage/Assets/Screenshots/"
+          cp -R docs "$stage/"
+          cd "$stage"
+          zip -r "../NatAmbio-VST3-2026.7.17-linux-x86_64.zip" .
+
+      - name: Verify Windows release archive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = 'release-staging/NatAmbio-VST3-2026.7.17-win64.zip'
+          $verify = 'release-verification/win64'
+          Expand-Archive -LiteralPath $archive -DestinationPath $verify
+          $expected = @('Assets', 'docs', 'LICENSE', 'LICENSES', 'NatAmbio.vst3', 'README.md') | Sort-Object
+          $actual = Get-ChildItem -LiteralPath $verify -Force | Select-Object -ExpandProperty Name | Sort-Object
+          if (Compare-Object -ReferenceObject $expected -DifferenceObject $actual -CaseSensitive) {
+            throw "Unexpected top-level archive contents: $($actual -join ', ')"
+          }
+          $verifyRoot = (Resolve-Path -LiteralPath $verify).Path.TrimEnd([IO.Path]::DirectorySeparatorChar)
+          $bundleRoot = (Resolve-Path -LiteralPath "$verify/NatAmbio.vst3").Path.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+          $expectedFiles = Get-Content -LiteralPath 'Tools/release-archive-files.txt' | Sort-Object
+          $actualFiles = Get-ChildItem -LiteralPath $verifyRoot -File -Recurse -Force |
+            Where-Object { !$_.FullName.StartsWith($bundleRoot, [StringComparison]::OrdinalIgnoreCase) } |
+            ForEach-Object { $_.FullName.Substring($verifyRoot.Length + 1).Replace([IO.Path]::DirectorySeparatorChar, '/') } |
+            Sort-Object
+          if (Compare-Object -ReferenceObject $expectedFiles -DifferenceObject $actualFiles -CaseSensitive) {
+            throw "Archive ancillary-file manifest differs from Tools/release-archive-files.txt"
+          }
+          $bundle = "$verify/NatAmbio.vst3"
+          $binary = "$bundle/Contents/x86_64-win/NatAmbio.vst3"
+          $version = (Get-Item -LiteralPath $binary).VersionInfo
+          if ($version.FileVersion -ne '2026.7.17' -or $version.ProductVersion -ne '2026.7.17') {
+            throw "Unexpected Windows version resource: $($version.FileVersion) / $($version.ProductVersion)"
+          }
+          & 'build/vst3/Release/Vst3PresetProbe.exe' $bundle
+          if ($LASTEXITCODE -ne 0) { throw 'Extracted VST3 identity probe failed.' }
+          & 'build/vst3/Release/Vst3RenderSanityTest.exe' $bundle
+          if ($LASTEXITCODE -ne 0) { throw 'Extracted VST3 render probe failed.' }
+
+      - name: Verify Linux release archive
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          archive='release-staging/NatAmbio-VST3-2026.7.17-linux-x86_64.zip'
+          verify='release-verification/linux-x86_64'
+          mkdir -p "$verify"
+          unzip -q "$archive" -d "$verify"
+          expected='Assets LICENSE LICENSES NatAmbio.vst3 README.md docs '
+          actual=$(find "$verify" -mindepth 1 -maxdepth 1 -exec basename {} \; | LC_ALL=C sort | tr '\n' ' ')
+          test "$actual" = "$expected"
+          bundle="$verify/NatAmbio.vst3"
+          LC_ALL=C sort -c Tools/release-archive-files.txt
+          find "$verify" -type f ! -path "$bundle/*" -print | sed "s#^$verify/##" | LC_ALL=C sort > release-verification/linux-archive-files.txt
+          diff -u Tools/release-archive-files.txt release-verification/linux-archive-files.txt
+          file "$bundle/Contents/x86_64-linux/NatAmbio.so" | grep -F 'x86-64'
+          xvfb-run -a build/vst3/Vst3PresetProbe "$bundle"
+          xvfb-run -a build/vst3/Vst3RenderSanityTest "$bundle"
+
+      - name: Upload tested release archive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: NatAmbio-VST3-2026.7.17-${{ matrix.platform }}
+          path: release-staging/NatAmbio-VST3-2026.7.17-${{ matrix.platform }}.zip
+          if-no-files-found: error
+
+  checksums:
+    name: Release checksums
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download tested archives
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: NatAmbio-VST3-2026.7.17-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA-256 manifest
+        shell: bash
+        run: |
+          cd release-assets
+          sha256sum NatAmbio-VST3-2026.7.17-*.zip > SHA256SUMS.txt
+
+      - name: Upload release assets
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: NatAmbio-VST3-2026.7.17-release-assets
+          path: release-assets/*
+          if-no-files-found: error

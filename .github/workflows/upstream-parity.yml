@@ -1,0 +1,115 @@
+name: Compiled Upstream Parity
+
+on:
+  workflow_dispatch:
+    inputs:
+      tier:
+        description: Parity matrix tier
+        type: choice
+        options: [smoke, full]
+        default: full
+
+permissions:
+  contents: read
+
+jobs:
+  parity:
+    name: Linux compiled oracle
+    runs-on: ubuntu-24.04
+    env:
+      NATAMBIO_PARITY_TIER: ${{ inputs.tier || 'smoke' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Install oracle and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            cmake \
+            ninja-build \
+            pkg-config \
+            libasound2-dev \
+            libfontconfig1-dev \
+            libfreetype6-dev \
+            libgl1-mesa-dev \
+            libglu1-mesa-dev \
+            libgtk-3-dev \
+            libjack-jackd2-dev \
+            libx11-dev \
+            libxcomposite-dev \
+            libxcursor-dev \
+            libxext-dev \
+            libxinerama-dev \
+            libxrandr-dev \
+            libxrender-dev \
+            mesa-common-dev \
+            libfftw3-dev \
+            libsndfile1-dev \
+            python3-numpy \
+            python3-soundfile
+
+      - name: Configure, build, and test
+        run: bash Tools/configure-upstream-parity.sh
+
+      - name: Upload parity report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: compiled-upstream-parity-${{ env.NATAMBIO_PARITY_TIER }}
+          path: |
+            build/upstream-parity/upstream-parity-report.json
+            build/upstream-parity/upstream-pipeline-report.json
+            build/upstream-parity/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
+
+  safe-domain-sanitizers:
+    name: Oracle ASan and UBSan
+    runs-on: ubuntu-24.04
+    env:
+      CFLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
+      CXXFLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
+      LDFLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+      NATAMBIO_PARITY_TIER: smoke
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Install oracle and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            cmake \
+            ninja-build \
+            pkg-config \
+            libasound2-dev \
+            libfontconfig1-dev \
+            libfreetype6-dev \
+            libgl1-mesa-dev \
+            libglu1-mesa-dev \
+            libgtk-3-dev \
+            libjack-jackd2-dev \
+            libx11-dev \
+            libxcomposite-dev \
+            libxcursor-dev \
+            libxext-dev \
+            libxinerama-dev \
+            libxrandr-dev \
+            libxrender-dev \
+            mesa-common-dev \
+            libfftw3-dev \
+            libsndfile1-dev \
+            python3-numpy \
+            python3-soundfile
+
+      - name: Configure, build, and test safe upstream domain
+        run: bash Tools/configure-upstream-parity.sh
+
+      - name: Run hostile and reference core tests under sanitizers
+        run: >
+          ctest --test-dir build/upstream-parity --output-on-failure
+          -R '^(natambio_core_safety|nae_source_parity|xtc_source_parity|xtc_process_reference|natambio_music_sanity|nae_pca_analysis|live_stereo_meter|peak_latch|ovr_meter_state|xtc_radar_geometry)$'
