@@ -18,7 +18,7 @@ at the normal listening position and compare at matched loudness.
 | Output Trim | -3 dB | Leaves practical output headroom. |
 | Front Gain | 0 dB | Preserves a neutral NAE front balance. |
 | Ambience Gain | 0 dB | Preserves a neutral NAE ambience balance. |
-| Window Blocks | 5 | Balances NAE stability and responsiveness. |
+| Window Blocks | 5 | Uses five consecutive NAE analysis blocks, matching the upstream default. |
 | XTC Azimuth | 30 degrees | Represents either speaker at +/-30 degrees in a conventional 60-degree stereo triangle. |
 | XTC ITD | 260 us | Population-informed ITD corresponding approximately to 30 degrees. |
 | XTC ILD Gain | -14 dB | Balances spatial widening and tonal neutrality. |
@@ -28,6 +28,42 @@ at the normal listening position and compare at matched loudness.
 Output Trim and Bypass are in the technical view opened with the centre
 chevron. Use Output Trim to match the processed level to the dry signal, then
 use Bypass for a fair comparison at the same perceived loudness.
+
+## NAE Window Blocks
+
+**WINDOW BLOCKS** controls the time span used to estimate the NAE principal
+components. Upstream NatAmbio calls this setting `steps_length` and defines it
+as a number of consecutive JACK buffer periods. NatAmbio VST3 preserves that
+block-count meaning: the factory value of 5 analyses five consecutive internal
+NAE blocks derived from the block size announced by the host.
+
+The approximate window duration is:
+
+`Window Blocks x host buffer size / sample rate`
+
+For example, at 48 kHz the factory value of 5 produces these analysis windows:
+
+| Host buffer | Approximate window |
+| ---: | ---: |
+| 128 samples | 13.3 ms |
+| 250 samples | 26.0 ms |
+| 480 samples | 50.0 ms |
+| 500 samples | 52.1 ms |
+| 1024 samples | 106.7 ms |
+
+Upstream describes 5 blocks with periods around 250 or 500 samples as
+reasonable operating points. Start at **5**. Use **3-4** for quicker tracking
+at the cost of a less stable PCA estimate, or **6-8** for a steadier estimate
+with slower adaptation and greater latency. Values **1-2** and **9-20** are
+available for advanced use rather than being upstream recommendations.
+
+Window Blocks does not change the host's audio buffer and does not control XTC
+strength. A larger host buffer already makes the same block count cover more
+time, so settings need not transfer identically between hosts with different
+buffer configurations. NatAmbio assembles fixed NAE frames when a host delivers
+irregular callbacks; the technical view's **BLOCK** readout shows the most
+recent callback size and is therefore an indication, not necessarily the exact
+configured NAE frame size.
 
 The 30-degree default represents a familiar equilateral stereo layout: 30
 degrees left and right of the centre line, or 60 degrees between speakers. For a
@@ -93,5 +129,7 @@ coloration-reduction guidance.
 
 References:
 
+- [Upstream configuration reference](https://github.com/raul-fernandez-ortega/natambio/blob/main/docs/README.CONFIG)
+- [Upstream NAE technical description](https://github.com/raul-fernandez-ortega/natambio/blob/main/docs/nae/nae_en.md)
 - [Upstream XTC design article](https://github.com/raul-fernandez-ortega/natambio/blob/main/docs/xtc/xtc_filters_en.md)
 - [Upstream XTC listening and measurement tools](https://github.com/raul-fernandez-ortega/natambio/tree/main/tools/testing_XTC)
