@@ -275,7 +275,7 @@ bool compareFilters(int sampleRate, int filterLen, int itdUs, double ildDb, doub
     config.azimuth_deg = azimuth;
     config.filter_len = filterLen;
     config.amount = 1.0f;
-    config.algorithm = XtcAlgorithm::Legacy33b1c86;
+    config.algorithm = XtcAlgorithm::Legacy;
 
     const XtcDesignedFilters actual = XtcFilterDesigner::design(config, sampleRate);
     std::vector<double> direct;
@@ -311,8 +311,8 @@ bool checkAdjustableSlopeBoundary()
     config.azimuth_deg = 27;
     config.filter_len = 4096;
 
-    for (const auto algorithm : { XtcAlgorithm::Legacy33b1c86,
-                                  XtcAlgorithm::Corrected6723da8 }) {
+    for (const auto algorithm : { XtcAlgorithm::Legacy,
+                                  XtcAlgorithm::Corrected }) {
         config.algorithm = algorithm;
         const auto faithful = XtcFilterDesigner::design(config, sampleRate);
         config.ild_slope_start_hz = 500.0;
@@ -351,7 +351,7 @@ bool checkCorrectedRaulFixtures()
     config.ild_alpha = 1.4;
     config.azimuth_deg = 27;
     config.filter_len = 4096;
-    config.algorithm = XtcAlgorithm::Corrected6723da8;
+    config.algorithm = XtcAlgorithm::Corrected;
     const auto actual = XtcFilterDesigner::design(config, sampleRate);
 
     struct Fixture { int index; float direct; float cross; };

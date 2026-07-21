@@ -291,10 +291,10 @@ std::vector<double> XtcFilterDesigner::minimumPhase(
     XtcAlgorithm algorithm)
 {
     const int n = static_cast<int>(input.size());
-    const int fftSize = algorithm == XtcAlgorithm::Corrected6723da8
+    const int fftSize = algorithm == XtcAlgorithm::Corrected
                       ? ceilLog2Pow(n) * 8
                       : n;
-    const bool corrected = algorithm == XtcAlgorithm::Corrected6723da8;
+    const bool corrected = algorithm == XtcAlgorithm::Corrected;
     std::vector<std::complex<double>> xFreq = rfft(input, fftSize, corrected);
 
     std::vector<std::complex<double>> logMag(static_cast<size_t>(fftSize / 2 + 1));
@@ -375,7 +375,7 @@ void XtcFilterDesigner::getXtc(int length,
         if (n < length)
             cross[static_cast<size_t>(n)] += -std::pow(10.0, crossAtt / 20.0);
 
-        const bool corrected = algorithm == XtcAlgorithm::Corrected6723da8;
+        const bool corrected = algorithm == XtcAlgorithm::Corrected;
         direct = fftConvolveTruncate(direct, ildFilter, length, corrected);
         cross = fftConvolveTruncate(cross, ildFilter, length, corrected);
 

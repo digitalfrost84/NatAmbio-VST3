@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-set(NATAMBIO_VERSION "2026.7.17" CACHE STRING
+set(NATAMBIO_VERSION "2026.7.21" CACHE STRING
     "Numeric NatAmbio VST3 release version (YYYY.M.D or YYYY.M.D.N)")
 if(NOT NATAMBIO_VERSION MATCHES "^[0-9][0-9][0-9][0-9]\\.[0-9]+\\.[0-9]+(\\.[0-9]+)?$")
     message(FATAL_ERROR
@@ -9,7 +9,7 @@ endif()
 
 project(NatAmbioVST3 VERSION "${NATAMBIO_VERSION}" LANGUAGES C CXX)
 
-set(NATAMBIO_PRODUCT_NAME "NatAmbio VST3")
+set(NATAMBIO_PRODUCT_NAME "NatAmbio")
 
 include(CheckIPOSupported)
 check_ipo_supported(RESULT NATAMBIO_IPO_SUPPORTED
@@ -241,7 +241,6 @@ if(NATAMBIO_BUILD_VST3)
         Source/DSP/NatAmbio/NatAmbioConfig.cpp
         Source/DSP/NatAmbio/NatAmbioStereoProcessor.h
         Source/DSP/NatAmbio/NatAmbioStereoProcessor.cpp
-        Source/Utilities/DebugLog.h
     )
 
     if(NATAMBIO_USE_LEGACY_EDITOR)
@@ -278,8 +277,8 @@ if(NATAMBIO_BUILD_VST3)
     endif()
 
     juce_add_plugin(NatAmbio
-        # JUCE uses PRODUCT_NAME for the bundle filename. Keep the redundant
-        # format name out of NatAmbio.vst3 while retaining it in host displays.
+        # Keep the redundant format name out of both NatAmbio.vst3 and the
+        # plug-in name shown by hosts.
         PRODUCT_NAME "NatAmbio"
         PLUGIN_NAME "${NATAMBIO_PRODUCT_NAME}"
         COMPANY_NAME "digitalfrost"
@@ -326,7 +325,6 @@ if(NATAMBIO_BUILD_VST3)
         NATAMBIO_USE_LEGACY_EDITOR=$<BOOL:${NATAMBIO_USE_LEGACY_EDITOR}>
         NATAMBIO_TELEMETRY_PREFIX=\"NatAmbioVst3Telemetry_\"
         JUCE_VST3_CAN_REPLACE_VST2=0
-        NATAMBIO_RUNTIME_TEST_MODE=0
         NATAMBIO_ENABLE_RT_DIAGNOSTICS=$<BOOL:${NATAMBIO_ENABLE_RT_DIAGNOSTICS}>
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0

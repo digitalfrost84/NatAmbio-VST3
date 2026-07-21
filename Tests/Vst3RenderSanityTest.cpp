@@ -64,7 +64,7 @@ NatAmbioStereoConfig defaultConfig()
     config.xtc.ild_db = 14.0;
     config.xtc.ild_alpha = 1.8;
     config.xtc.ild_slope_start_hz = 200.0;
-    config.xtc.algorithm = XtcAlgorithm::Corrected6723da8;
+    config.xtc.algorithm = XtcAlgorithm::Corrected;
     config.xtc.filter_len = 4096;
     config.xtc.amount = 1.0f;
     return config;

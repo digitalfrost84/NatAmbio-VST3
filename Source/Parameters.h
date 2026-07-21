@@ -54,7 +54,7 @@ struct PluginParameters
     static constexpr float xtcIldDefault      = 14.0f;  // dB attenuation
     static constexpr float xtcIldAlphaDefault = 1.8f;   // (unitless)
     static constexpr float xtcIldSlopeStartDefault = 200.0f; // Hz, upstream FLIM
-    static constexpr int xtcAlgorithmDefault = 1; // corrected upstream 6723da8
+    static constexpr int xtcAlgorithmDefault = 1; // corrected algorithm
 
     // ============ Parameter Ranges ============
     // Global
@@ -174,7 +174,7 @@ struct PluginParameters
         params.add(std::make_unique<juce::AudioParameterChoice>(
             juce::ParameterID{ xtcAlgorithmID, 1 },
             "XTC Algorithm",
-            juce::StringArray{ "Legacy (33b1c86)", "Corrected (6723da8)" },
+            juce::StringArray{ "Legacy compatibility", "Current" },
             xtcAlgorithmDefault));
 
         return params;

@@ -10,7 +10,6 @@
 #endif
 #include "Parameters.h"
 #include "DSP/NatAmbio/NatAmbioConfig.h"
-#include "Utilities/DebugLog.h"
 #include "Telemetry/NatAmbioTelemetry.h"
 #include "Telemetry/PcaPresentationTiming.h"
 #include <algorithm>
@@ -379,7 +378,6 @@ PluginProcessor::PluginProcessor()
                         .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       apvts(*this, nullptr, juce::Identifier("Parameters"), PluginParameters::getParamLayout())
 {
-    DEBUG_LOG("PluginProcessor::constructor - plugin created");
 #if JUCE_WINDOWS
     telemetryEqapoOfflineControl = isEqualizerApoOfflineControlHost();
 #endif
@@ -400,7 +398,6 @@ PluginProcessor::PluginProcessor()
 
 PluginProcessor::~PluginProcessor()
 {
-    DEBUG_LOG("PluginProcessor::destructor - plugin destroyed");
     stopTimer();
     cancelXtcProcessorRebuilds();
     removeListener(this);
@@ -410,7 +407,6 @@ PluginProcessor::~PluginProcessor()
 
 void PluginProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
-    DEBUG_LOG("PluginProcessor::prepareToPlay - sampleRate: " + juce::String(sampleRate) + " Hz, blockSize: " + juce::String(samplesPerBlock));
     preparedForPlayback.store(false, std::memory_order_release);
     reportedTailSeconds.store(0.0, std::memory_order_release);
     cancelXtcProcessorRebuilds();
@@ -482,38 +478,13 @@ void PluginProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 
     lastNatAmbioConfig = NatAmbioConfig::fromAPVTS(apvts, sampleRate, samplesPerBlock);
 
-#if NATAMBIO_RUNTIME_TEST_MODE == 1
-    // Gain + bypass isolation mode. Do not prepare or report NatAmbio DSP
-    // latency for this build.
-    preparedForPlayback.store(true, std::memory_order_release);
-    setLatencySamples(0);
-    return;
-#endif
-
     natambioProcessor->prepare(static_cast<int>(sampleRate), samplesPerBlock);
 
 #if NATAMBIO_ENABLE_NAE || NATAMBIO_ENABLE_XTC
     auto preparedConfig = lastNatAmbioConfig.getConfig();
 
-    #if NATAMBIO_RUNTIME_TEST_MODE == 2
-        preparedConfig.nae_enabled = true;
-        preparedConfig.xtc_enabled = false;
-        preparedConfig.nae.gain_main = 0.0;
-        preparedConfig.nae.gain_amb = 0.0;
-    #elif NATAMBIO_RUNTIME_TEST_MODE == 3
-        preparedConfig.nae_enabled = false;
-        preparedConfig.xtc_enabled = true;
-        preparedConfig.xtc.amount = 1.0f;
-    #elif NATAMBIO_RUNTIME_TEST_MODE == 4
-        preparedConfig.nae_enabled = true;
-        preparedConfig.xtc_enabled = true;
-        preparedConfig.nae.gain_main = 0.0;
-        preparedConfig.nae.gain_amb = 0.0;
-        preparedConfig.xtc.amount = 1.0f;
-    #else
-        preparedConfig.nae_enabled = true;
-        preparedConfig.xtc_enabled = true;
-    #endif
+    preparedConfig.nae_enabled = true;
+    preparedConfig.xtc_enabled = true;
 
     if (preparedConfig.xtc_enabled)
         natambioProcessor->configureXtc(preparedConfig.xtc);
@@ -530,7 +501,6 @@ void PluginProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 
 void PluginProcessor::releaseResources()
 {
-    DEBUG_LOG("PluginProcessor::releaseResources");
     preparedForPlayback.store(false, std::memory_order_release);
     {
         const std::lock_guard<std::recursive_mutex> mappingLock(sharedRealtimeMappingMutex);
@@ -659,42 +629,9 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiB
     // Keep the DSP path warm even while bypassed; the output crossfade below
     // decides how much processed signal reaches the host.
 #if NATAMBIO_ENABLE_NAE || NATAMBIO_ENABLE_XTC
-    #if NATAMBIO_RUNTIME_TEST_MODE == 1
-        // Gain + bypass only. NatAmbio DSP is compiled out of this path.
-    #elif NATAMBIO_RUNTIME_TEST_MODE == 2
-        auto fixedConfig = realtimeConfig != nullptr ? *realtimeConfig : NatAmbioStereoConfig {};
-        fixedConfig.nae_enabled = true;
-        fixedConfig.xtc_enabled = false;
-        fixedConfig.nae.gain_main = 0.0;
-        fixedConfig.nae.gain_amb = 0.0;
-        natambioProcessor->processWithNaeTap(buffer, naeSpectrumScratch, fixedConfig);
-    #elif NATAMBIO_RUNTIME_TEST_MODE == 3
-        auto fixedConfig = realtimeConfig != nullptr ? *realtimeConfig : NatAmbioStereoConfig {};
-        fixedConfig.nae_enabled = false;
-        fixedConfig.xtc_enabled = true;
-        fixedConfig.xtc.amount = 1.0f;
-        natambioProcessor->processWithNaeTap(buffer, naeSpectrumScratch, fixedConfig);
-    #elif NATAMBIO_RUNTIME_TEST_MODE == 4
-        auto fixedConfig = realtimeConfig != nullptr ? *realtimeConfig : NatAmbioStereoConfig {};
-        fixedConfig.nae_enabled = true;
-        fixedConfig.xtc_enabled = true;
-        fixedConfig.nae.gain_main = 0.0;
-        fixedConfig.nae.gain_amb = 0.0;
-        fixedConfig.xtc.amount = 1.0f;
-        natambioProcessor->processWithNaeTap(buffer, naeSpectrumScratch, fixedConfig);
-    #elif NATAMBIO_RUNTIME_TEST_MODE == 5
-        auto natambioConfig = NatAmbioConfig::fromAPVTS(apvts, getSampleRate(), preparedBlockSize.load(std::memory_order_relaxed));
-        auto runtimeConfig = natambioConfig.getConfig();
-        runtimeConfig.xtc = lastNatAmbioConfig.getConfig().xtc;
-        runtimeConfig.nae_enabled = true;
-        runtimeConfig.xtc_enabled = true;
-        lastNatAmbioConfig.getMutableConfig().nae = runtimeConfig.nae;
-        natambioProcessor->processWithNaeTap(buffer, naeSpectrumScratch, runtimeConfig);
-    #else
-        // REALTIME-SAFE: parameter changes are prepared outside the audio callback.
-        if (realtimeConfig != nullptr)
-            natambioProcessor->processWithNaeTap(buffer, naeSpectrumScratch, *realtimeConfig);
-    #endif
+    // REALTIME-SAFE: parameter changes are prepared outside the audio callback.
+    if (realtimeConfig != nullptr)
+        natambioProcessor->processWithNaeTap(buffer, naeSpectrumScratch, *realtimeConfig);
 #endif
 
     const auto naeSpectrumSnapshot = liveNaeSpectrum.process(
@@ -2202,7 +2139,6 @@ void PluginProcessor::resetRealtimeOverBudgetCount()
 
 juce::AudioProcessorEditor* PluginProcessor::createEditor()
 {
-    DEBUG_LOG("PluginProcessor::createEditor - creating editor UI");
     telemetryEditorInstance.store(true, std::memory_order_release);
     // Equalizer APO may suspend its analysis callback while waiting for this
     // function to return. Do not wait here for an in-flight telemetry publisher
@@ -2215,23 +2151,17 @@ juce::AudioProcessorEditor* PluginProcessor::createEditor()
 #else
     auto* editor = new Radar2PluginEditor(*this);
 #endif
-    if (editor)
-        DEBUG_LOG("PluginProcessor::createEditor - editor created successfully");
-    else
-        DEBUG_LOG("PluginProcessor::createEditor - ERROR: editor is null!");
     return editor;
 }
 
 void PluginProcessor::setCurrentProgram(int index)
 {
-    DEBUG_LOG("PluginProcessor::setCurrentProgram - index: " + juce::String(index));
     if (index == 0)
         resetParametersToDefaults();
 }
 
 void PluginProcessor::resetParametersToDefaults()
 {
-    DEBUG_LOG("PluginProcessor::resetParametersToDefaults");
     PluginState::resetToDefaults(apvts);
     refreshPreparedNatAmbioState(true);
 }
@@ -2256,25 +2186,8 @@ void PluginProcessor::refreshPreparedNatAmbioState(bool shouldRebuildXtc)
     auto refreshedConfig = NatAmbioConfig::fromAPVTS(apvts, sampleRate, preparedBlockSize.load(std::memory_order_relaxed));
     auto preparedConfig = refreshedConfig.getConfig();
 
-    #if NATAMBIO_RUNTIME_TEST_MODE == 2
-        preparedConfig.nae_enabled = true;
-        preparedConfig.xtc_enabled = false;
-        preparedConfig.nae.gain_main = 0.0;
-        preparedConfig.nae.gain_amb = 0.0;
-    #elif NATAMBIO_RUNTIME_TEST_MODE == 3
-        preparedConfig.nae_enabled = false;
-        preparedConfig.xtc_enabled = true;
-        preparedConfig.xtc.amount = 1.0f;
-    #elif NATAMBIO_RUNTIME_TEST_MODE == 4
-        preparedConfig.nae_enabled = true;
-        preparedConfig.xtc_enabled = true;
-        preparedConfig.nae.gain_main = 0.0;
-        preparedConfig.nae.gain_amb = 0.0;
-        preparedConfig.xtc.amount = 1.0f;
-    #else
-        preparedConfig.nae_enabled = true;
-        preparedConfig.xtc_enabled = true;
-    #endif
+    preparedConfig.nae_enabled = true;
+    preparedConfig.xtc_enabled = true;
 
     if (shouldRebuildXtc && preparedConfig.xtc_enabled)
         rebuildXtcProcessor(preparedConfig.xtc);
@@ -2483,10 +2396,6 @@ void PluginProcessor::rebuildXtcProcessor(const XtcStereoConfig& config)
     if (sampleRate <= 0.0 || natambioProcessor == nullptr)
         return;
 
-    #if NATAMBIO_RUNTIME_TEST_MODE == 2
-        return;
-    #endif
-
     auto newXtcProcessor = std::make_shared<XtcProcessor>(static_cast<int>(sampleRate),
                                                           preparedBlockSize.load(std::memory_order_relaxed));
     newXtcProcessor->prepare(static_cast<int>(sampleRate),
@@ -2692,7 +2601,6 @@ void PluginProcessor::unregisterParameterListeners()
 
 void PluginProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
-    DEBUG_LOG("PluginProcessor::getStateInformation - saving state");
     auto state = apvts.copyState();
     state.setProperty("NatAmbioTelemetryInstance", telemetryInstanceId, nullptr);
     state.setProperty(PluginState::radarResponseMsProperty,
@@ -2704,11 +2612,8 @@ void PluginProcessor::getStateInformation(juce::MemoryBlock& destData)
 
 void PluginProcessor::setStateInformation(const void* data, int sizeInBytes)
 {
-    DEBUG_LOG("PluginProcessor::setStateInformation - loading state (" + juce::String(sizeInBytes) + " bytes)");
-
     if (data == nullptr || sizeInBytes <= 0)
     {
-        DEBUG_LOG("PluginProcessor::setStateInformation - empty state, resetting to defaults");
         radarResponseMs.store(PluginState::radarResponseDefaultMs,
                               std::memory_order_relaxed);
         resetParametersToDefaults();
@@ -2790,7 +2695,6 @@ void PluginProcessor::setStateInformation(const void* data, int sizeInBytes)
         }
     }
 
-    DEBUG_LOG("PluginProcessor::setStateInformation - invalid state, resetting to defaults");
     radarResponseMs.store(PluginState::radarResponseDefaultMs,
                           std::memory_order_relaxed);
     resetParametersToDefaults();

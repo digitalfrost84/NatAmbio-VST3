@@ -147,13 +147,6 @@ void NaeProcessor::processWithGainRamps(const float* left_in, const float* right
         return;
     }
     
-    // If NAE is disabled or pass-through is requested, just copy input to output
-    if (!config.extract_mid || !config.extract_side) {
-        std::memcpy(left_out, left_in, static_cast<size_t>(numSamples) * sizeof(float));
-        std::memcpy(right_out, right_in, static_cast<size_t>(numSamples) * sizeof(float));
-        return;
-    }
-
     if (active_mode_valid && config.mode != active_mode)
         reset();
     active_mode = config.mode;

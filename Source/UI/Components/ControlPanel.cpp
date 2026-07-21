@@ -3,7 +3,6 @@
 #include "../../Parameters.h"
 #include "../Theme.h"
 #include "../LookAndFeel.h"
-#include "../../Utilities/DebugLog.h"
 
 #include <algorithm>
 #include <array>
@@ -65,7 +64,6 @@ namespace
 //==============================================================================
 ControlPanel::ControlPanel(PluginProcessor& p) : processor(p)
 {
-    DEBUG_LOG("ControlPanel::constructor");
     setupControls();
     setOpaque(true);
 }
@@ -361,7 +359,6 @@ void ControlPanel::setupControls()
             refreshValueBox(*slider);
     }
 
-    DEBUG_LOG("ControlPanel::setupControls() - controls created and attached");
 }
 
 //==============================================================================

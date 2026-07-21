@@ -240,7 +240,7 @@ int main(int argc, char* argv[])
         }
 
         XtcStereoConfig filterConfig;
-        filterConfig.algorithm = XtcAlgorithm::Corrected6723da8;
+        filterConfig.algorithm = XtcAlgorithm::Corrected;
         filterConfig.azimuth_deg = static_cast<int>(azimuth);
         filterConfig.itd_us = static_cast<int>(itd);
         filterConfig.ild_db = ild;
@@ -321,7 +321,7 @@ int main(int argc, char* argv[])
     const int naeWindowBlocks = std::clamp(naeWindow, 1, ICORRL);
     config.nae.steps_length     = naeWindowBlocks * blockSize;
     config.xtc_enabled          = xtcEnabled;
-    config.xtc.algorithm        = XtcAlgorithm::Corrected6723da8;
+    config.xtc.algorithm        = XtcAlgorithm::Corrected;
     config.xtc.azimuth_deg      = static_cast<int>(azimuth);
     config.xtc.itd_us           = static_cast<int>(itd);
     config.xtc.ild_db           = ild;

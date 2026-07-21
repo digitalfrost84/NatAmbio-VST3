@@ -82,7 +82,7 @@ ctest --preset core
 
 ## Install
 
-The 2026.7.17 release provides Windows x64 and Linux x86_64 archives. Download
+The 2026.7.21 release provides Windows x64 and Linux x86_64 archives. Download
 the appropriate archive from the
 [GitHub Releases page](https://github.com/digitalfrost84/NatAmbio-VST3/releases),
 extract it, and copy the complete `NatAmbio.vst3` bundle to a VST3 plug-in

@@ -5,11 +5,11 @@
 #include <thread>
 
 #ifndef NATAMBIO_EXPECTED_VERSION
- #define NATAMBIO_EXPECTED_VERSION "2026.7.17"
+ #define NATAMBIO_EXPECTED_VERSION "2026.7.21"
 #endif
 
 #ifndef NATAMBIO_EXPECTED_NAME
- #define NATAMBIO_EXPECTED_NAME "NatAmbio VST3"
+ #define NATAMBIO_EXPECTED_NAME "NatAmbio"
 #endif
 
 namespace {
@@ -88,6 +88,7 @@ int main(int argc, char* argv[])
 
     const auto moduleInfo = moduleInfoFile.loadFileAsString();
     if (!moduleInfo.contains("\"Name\": \"" NATAMBIO_EXPECTED_NAME "\"")
+        || moduleInfo.contains("\"Name\": \"NatAmbio VST3\"")
         || !moduleInfo.contains("\"Vendor\": \"digitalfrost\"")
         || !moduleInfo.contains("\"Version\": \"" NATAMBIO_EXPECTED_VERSION "\"")
         || !moduleInfo.contains("ABCDEF019182FAEB4E616D624E615833")

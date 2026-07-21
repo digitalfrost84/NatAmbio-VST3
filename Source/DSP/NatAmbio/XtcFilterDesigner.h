@@ -22,7 +22,7 @@ public:
     // their focused tests; faithful design still enters through design().
     static std::vector<double> minimumPhase(
         const std::vector<double>& input,
-        XtcAlgorithm algorithm = XtcAlgorithm::Corrected6723da8);
+        XtcAlgorithm algorithm = XtcAlgorithm::Corrected);
     static std::vector<double> fftConvolveTruncate(const std::vector<double>& a,
                                                    const std::vector<double>& b,
                                                    int outputLength,

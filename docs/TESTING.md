@@ -10,7 +10,7 @@ compiled upstream comparisons, sanitizer runs, and real-host validation.
 | Windows x64 | Core DSP, VST3, editor, cross-process telemetry, and module unload |
 | Linux x86_64 | Core DSP, VST3, editor, JUCE host probes, upstream parity, ASan, and UBSan |
 
-The 2026.7.17 release provides Windows and Linux archives. macOS remains
+The 2026.7.21 release provides Windows and Linux archives. macOS remains
 buildable from source but is not part of this release.
 
 Release binaries remain optimized while targeting portable CPUs rather than

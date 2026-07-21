@@ -1,6 +1,6 @@
 param(
     [string] $Configuration = "Release",
-    [string] $Version = "2026.7.17",
+    [string] $Version = "2026.7.21",
     [string] $BuildDirectory = "build\vst3"
 )
 

@@ -29,9 +29,6 @@
 // ============================================================================
 // REALTIME BUILD SWITCHES
 // ============================================================================
-// Normal Release builds use NATAMBIO_RUNTIME_TEST_MODE=0. Modes 1-6 are
-// retained as explicit RX11 isolation builds for future regression diagnosis.
-
 #ifndef NATAMBIO_ENABLE_NAE
 #define NATAMBIO_ENABLE_NAE 0
 #endif
@@ -42,10 +39,6 @@
 
 #ifndef NATAMBIO_ENABLE_RT_DIAGNOSTICS
 #define NATAMBIO_ENABLE_RT_DIAGNOSTICS 1
-#endif
-
-#ifndef NATAMBIO_RUNTIME_TEST_MODE
-#define NATAMBIO_RUNTIME_TEST_MODE 0
 #endif
 
 // ============================================================================
@@ -128,9 +121,6 @@ struct NaeStereoConfig {
     // From upstream s_nae.steps_length
     int steps_length = 2048;          // Covariance window length (samples)
     
-    // Enable/disable flags for VST3 control
-    bool extract_mid = true;          // Extract mid (main) component
-    bool extract_side = true;         // Extract side (ambient) component
 };
 
 // ============================================================================
@@ -140,8 +130,8 @@ struct NaeStereoConfig {
 // Simplified from upstream struct xtc for VST3 stereo mode
 // Reference: upstream src/structs.hpp lines 120-130
 enum class XtcAlgorithm : int {
-    Legacy33b1c86 = 0,
-    Corrected6723da8 = 1
+    Legacy = 0,
+    Corrected = 1
 };
 
 struct XtcStereoConfig {
@@ -161,7 +151,7 @@ struct XtcStereoConfig {
     
     // VST3 control parameters
     float amount = 1.0f;                                // Crosstalk cancellation amount (0.0 = off, 1.0 = full)
-    XtcAlgorithm algorithm = XtcAlgorithm::Corrected6723da8;
+    XtcAlgorithm algorithm = XtcAlgorithm::Corrected;
 };
 
 // ============================================================================

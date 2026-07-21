@@ -42,7 +42,7 @@ alternatives rather than separately installable plug-ins.
 
 - Windows: Visual Studio 2022 or Ninja with an MSVC environment.
 - macOS: Xcode command-line tools; universal arm64/x86_64 builds are supported
-  from source but are not distributed in the 2026.7.17 release.
+  from source but are not distributed in the 2026.7.21 release.
 - Linux: install the JUCE X11, font, OpenGL, ALSA, and optional JACK development
   packages listed in [the VST3 workflow](https://github.com/digitalfrost84/NatAmbio-VST3/blob/main/.github/workflows/vst3.yml).
 
