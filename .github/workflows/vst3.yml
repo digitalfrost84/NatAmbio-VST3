@@ -2,12 +2,23 @@ name: VST3
 
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: Select the release target to run
+        required: true
+        type: choice
+        default: do-not-run
+        options:
+          - do-not-run
+          - macos
+          - windows-linux
 
 permissions:
   contents: read
 
 jobs:
   build:
+    if: ${{ inputs.target == 'windows-linux' }}
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
@@ -170,7 +181,212 @@ jobs:
           path: release-staging/NatAmbio-VST3-2026.7.21-${{ matrix.platform }}.zip
           if-no-files-found: error
 
+  macos:
+    if: ${{ inputs.target == 'macos' }}
+    name: macOS arm64 + Rosetta x86_64
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Verify runner
+        shell: bash
+        run: |
+          set -euxo pipefail
+          test "$(uname -m)" = arm64
+          sw_vers
+          xcodebuild -version
+          cmake --version
+          ninja --version
+          /usr/bin/arch -x86_64 /usr/bin/true
+          df -h .
+
+      - name: Configure universal Release build
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cmake -S . -B build/vst3 -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+            -DNATAMBIO_BUILD_TESTS=ON \
+            -DNATAMBIO_BUILD_VST3=ON \
+            -DNATAMBIO_ENABLE_NATIVE_OPTIMIZATIONS=OFF \
+            -DNATAMBIO_ENABLE_RT_DIAGNOSTICS=ON \
+            -DNATAMBIO_MACOS_UNIVERSAL=ON \
+            -DNATAMBIO_MACOS_CODESIGN_IDENTITY=- \
+            -DNATAMBIO_MACOS_CODESIGN_HARDENED_RUNTIME=OFF \
+            -DNATAMBIO_MACOS_CODESIGN_TIMESTAMP=OFF \
+            -DNATAMBIO_MACOS_VERIFY_SIGNATURE=ON
+
+      - name: Build
+        shell: bash
+        run: cmake --build build/vst3 --parallel 2
+
+      - name: Repeat VST3 probes natively
+        shell: bash
+        run: |
+          set -euxo pipefail
+          ctest --test-dir build/vst3 --output-on-failure \
+            -R '^(vst3_render_sanity|vst3_contract_probe)$' \
+            --repeat until-fail:10
+
+      - name: Run complete native suite
+        shell: bash
+        run: |
+          set -euxo pipefail
+          ctest --test-dir build/vst3 --output-on-failure
+
+      - name: Verify bundle and repeat VST3 probes through Rosetta
+        shell: bash
+        run: |
+          set -euxo pipefail
+
+          bundle='build/vst3/NatAmbio_artefacts/Release/VST3/NatAmbio.vst3'
+          binary="$bundle/Contents/MacOS/NatAmbio"
+          module_info="$bundle/Contents/Resources/moduleinfo.json"
+          render='build/vst3/Vst3RenderSanityTest'
+          contract='build/vst3/Vst3PresetProbe'
+
+          test -d "$bundle"
+          test -f "$binary"
+          test -f "$module_info"
+          test -f "$render"
+          test -f "$contract"
+
+          /usr/bin/plutil -lint "$bundle/Contents/Info.plist"
+          test "$(/usr/bin/plutil -extract CFBundleIdentifier raw \
+            "$bundle/Contents/Info.plist")" = \
+            'com.github.digitalfrost84.NatAmbio'
+
+          /usr/bin/file "$binary"
+          /usr/bin/lipo -archs "$binary"
+          /usr/bin/lipo -verify_arch arm64 x86_64 "$binary"
+          /usr/bin/lipo -verify_arch arm64 x86_64 "$render"
+          /usr/bin/lipo -verify_arch arm64 x86_64 "$contract"
+
+          /usr/bin/codesign --verify --deep --strict --all-architectures \
+            --verbose=4 "$bundle"
+          /usr/bin/codesign -d --verbose=4 "$bundle" 2>&1
+
+          if /usr/bin/xattr -p com.apple.quarantine "$bundle" \
+              >/dev/null 2>&1; then
+            echo 'Build output unexpectedly has com.apple.quarantine' >&2
+            exit 1
+          fi
+
+          for attempt in {1..10}; do
+            echo "Rosetta probe repetition $attempt/10"
+            /usr/bin/arch -x86_64 "$render" "$bundle"
+            /usr/bin/arch -x86_64 "$contract" "$bundle"
+          done
+
+          # An ad-hoc signature is expected to fail Gatekeeper policy even
+          # though strict codesign verification succeeds.
+          /usr/sbin/spctl --assess --type execute --verbose=4 "$bundle" \
+            || echo 'Expected Gatekeeper rejection for an ad-hoc signature.'
+
+      - name: Package and reverify archive
+        id: package
+        shell: bash
+        run: |
+          set -euxo pipefail
+
+          version="$(
+            sed -n 's/^NATAMBIO_VERSION:STRING=//p' \
+              build/vst3/CMakeCache.txt
+          )"
+          test -n "$version"
+
+          source_bundle='build/vst3/NatAmbio_artefacts/Release/VST3/NatAmbio.vst3'
+          stage="release-staging/NatAmbio-VST3-${version}-macos-universal"
+          archive="${stage}.zip"
+          verify='release-verification'
+          stage_name="$(basename "$stage")"
+
+          mkdir -p \
+            "$stage/Assets/Fonts" \
+            "$stage/Assets/Screenshots"
+
+          /usr/bin/ditto "$source_bundle" "$stage/NatAmbio.vst3"
+          cp LICENSE README.md "$stage/"
+          cp -R LICENSES docs "$stage/"
+          cp \
+            Assets/Fonts/Inter-LICENSE.txt \
+            Assets/Fonts/Recursive-LICENSE.txt \
+            "$stage/Assets/Fonts/"
+          cp \
+            Assets/Screenshots/natambio-expanded.png \
+            Assets/Screenshots/natambio-vst3.png \
+            "$stage/Assets/Screenshots/"
+
+          /usr/bin/ditto -c -k --sequesterRsrc --keepParent \
+            "$stage" "$archive"
+
+          mkdir -p "$verify"
+          /usr/bin/ditto -x -k "$archive" "$verify"
+
+          verify_root="$verify/$stage_name"
+          packaged_bundle="$verify_root/NatAmbio.vst3"
+          packaged_binary="$packaged_bundle/Contents/MacOS/NatAmbio"
+
+          test -f \
+            "$packaged_bundle/Contents/Resources/moduleinfo.json"
+          /usr/bin/codesign --verify --deep --strict --all-architectures \
+            --verbose=4 "$packaged_bundle"
+          /usr/bin/lipo -verify_arch arm64 x86_64 "$packaged_binary"
+
+          expected='Assets LICENSE LICENSES NatAmbio.vst3 README.md docs '
+          actual="$(
+            find "$verify_root" -mindepth 1 -maxdepth 1 \
+              -exec basename {} \; |
+              LC_ALL=C sort |
+              tr '\n' ' '
+          )"
+          test "$actual" = "$expected"
+
+          find "$verify_root" -type f \
+            ! -path "$packaged_bundle/*" -print |
+            sed "s#^$verify_root/##" |
+            LC_ALL=C sort \
+            > release-verification/macos-archive-files.txt
+          diff -u \
+            Tools/release-archive-files.txt \
+            release-verification/macos-archive-files.txt
+
+          build/vst3/Vst3RenderSanityTest "$packaged_bundle"
+          build/vst3/Vst3PresetProbe "$packaged_bundle"
+          /usr/bin/arch -x86_64 \
+            build/vst3/Vst3RenderSanityTest "$packaged_bundle"
+          /usr/bin/arch -x86_64 \
+            build/vst3/Vst3PresetProbe "$packaged_bundle"
+
+          (
+            cd release-staging
+            shasum -a 256 "$(basename "$archive")" \
+              > SHA256SUMS-macos.txt
+          )
+
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
+
+      - name: Upload tested macOS artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: NatAmbio-VST3-${{ steps.package.outputs.version }}-macos-universal
+          path: |
+            ${{ steps.package.outputs.archive }}
+            release-staging/SHA256SUMS-macos.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
   checksums:
+    if: ${{ inputs.target == 'windows-linux' }}
     name: Release checksums
     needs: build
     runs-on: ubuntu-24.04
