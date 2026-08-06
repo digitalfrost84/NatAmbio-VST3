@@ -1,4 +1,5 @@
 #include "DSP/NatAmbio/NatAmbioCoreProcessor.h"
+#include "Vst3HostTestUtils.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -7,7 +8,6 @@
 #include <cmath>
 #include <iostream>
 #include <memory>
-#include <thread>
 #include <vector>
 
 namespace {
@@ -16,6 +16,7 @@ constexpr int kSampleRate = 48000;
 constexpr int kBlockSize = 512;
 constexpr int kSeconds = 3;
 constexpr int kFrames = kSampleRate * kSeconds;
+constexpr int kExpectedLatency = 5 * kBlockSize;
 constexpr double kRenderPeakLimit = 1.5;
 constexpr double kBypassStressPeakLimit = 4.0;
 constexpr double kPi = 3.14159265358979323846;
@@ -65,7 +66,7 @@ NatAmbioStereoConfig defaultConfig()
     config.xtc.ild_alpha = 1.8;
     config.xtc.ild_slope_start_hz = 200.0;
     config.xtc.algorithm = XtcAlgorithm::Corrected;
-    config.xtc.filter_len = 4096;
+    config.xtc.filter_len = NatAmbioConstants::recommendedXtcFilterLen(kSampleRate);
     config.xtc.amount = 1.0f;
     return config;
 }
@@ -297,16 +298,6 @@ bool runDoublePrecisionAdvertiseGuard(juce::AudioPluginInstance& instance)
     return true;
 }
 
-void pumpHostNotifications()
-{
-    std::thread notificationStopper([] {
-        std::this_thread::sleep_for(std::chrono::milliseconds(250));
-        juce::MessageManager::getInstance()->stopDispatchLoop();
-    });
-    juce::MessageManager::getInstance()->runDispatchLoop();
-    notificationStopper.join();
-}
-
 std::unique_ptr<juce::AudioPluginInstance> createStereoInstance(
     juce::AudioPluginFormatManager& formatManager,
     const juce::PluginDescription& description,
@@ -331,7 +322,14 @@ std::unique_ptr<juce::AudioPluginInstance> createStereoInstance(
     if (prepare) {
         instance->setRateAndBufferSizeDetails(static_cast<double>(kSampleRate), kBlockSize);
         instance->prepareToPlay(static_cast<double>(kSampleRate), kBlockSize);
-        pumpHostNotifications();
+        if (!natambio::test::pumpMessageLoopUntil(
+                [&instance] { return instance->getLatencySamples() == kExpectedLatency; },
+                natambio::test::messagePumpTimeout,
+                "prepared VST3 latency",
+                error)) {
+            instance->releaseResources();
+            return {};
+        }
     }
 
     return instance;
@@ -366,9 +364,15 @@ bool runSeparateControlEditorStateRoundTrip(
             return false;
         }
         editor->setVisible(true);
-        pumpHostNotifications();
+        if (!natambio::test::drainMessageQueue("separate control editor creation", error)) {
+            std::cerr << error << "\n";
+            return false;
+        }
     }
-    pumpHostNotifications();
+    if (!natambio::test::drainMessageQueue("separate control editor destruction", error)) {
+        std::cerr << error << "\n";
+        return false;
+    }
 
     juce::MemoryBlock stateAfterEditorClose;
     controlInstance->getStateInformation(stateAfterEditorClose);
@@ -388,7 +392,16 @@ bool runSeparateControlEditorStateRoundTrip(
     // public JUCE-host equivalent of VST3 setupProcessing() before setState().
     processingInstance->setRateAndBufferSizeDetails(static_cast<double>(kSampleRate), kBlockSize);
     processingInstance->prepareToPlay(static_cast<double>(kSampleRate), kBlockSize);
-    pumpHostNotifications();
+    if (!natambio::test::pumpMessageLoopUntil(
+            [&processingInstance, expectedLatency] {
+                return processingInstance->getLatencySamples() == expectedLatency;
+            },
+            natambio::test::messagePumpTimeout,
+            "pre-state processing latency",
+            error)) {
+        std::cerr << error << "\n";
+        return false;
+    }
     processingInstance->releaseResources();
 
     // This matches the host's important ordering: restore component state
@@ -397,7 +410,16 @@ bool runSeparateControlEditorStateRoundTrip(
                                             static_cast<int>(stateAfterEditorClose.getSize()));
     processingInstance->setRateAndBufferSizeDetails(static_cast<double>(kSampleRate), kBlockSize);
     processingInstance->prepareToPlay(static_cast<double>(kSampleRate), kBlockSize);
-    pumpHostNotifications();
+    if (!natambio::test::pumpMessageLoopUntil(
+            [&processingInstance, expectedLatency] {
+                return processingInstance->getLatencySamples() == expectedLatency;
+            },
+            natambio::test::messagePumpTimeout,
+            "restored processing latency",
+            error)) {
+        std::cerr << error << "\n";
+        return false;
+    }
 
     const bool latencyMatches = processingInstance->getLatencySamples() == expectedLatency;
     if (!latencyMatches) {
@@ -446,8 +468,10 @@ int main(int argc, char* argv[])
     for (int i = 0; i < formatManager.getNumFormats(); ++i)
         formatManager.getFormat(i)->findAllTypesForFile(descriptions, pluginFile.getFullPathName());
 
-    if (descriptions.isEmpty())
+    if (descriptions.isEmpty()) {
+        natambio::test::printVst3DiscoveryDiagnostics(pluginFile, formatManager);
         return fail("no VST3 plugin descriptions found for: " + pluginFile.getFullPathName());
+    }
 
     juce::String error;
     auto instance = createStereoInstance(formatManager,
@@ -457,9 +481,8 @@ int main(int argc, char* argv[])
     if (instance == nullptr)
         return fail("failed to create plugin instance: " + error);
 
-    constexpr int expectedLatency = 5 * kBlockSize;
-    if (instance->getLatencySamples() != expectedLatency)
-        return fail("VST3 host latency mismatch: expected " + juce::String(expectedLatency)
+    if (instance->getLatencySamples() != kExpectedLatency)
+        return fail("VST3 host latency mismatch: expected " + juce::String(kExpectedLatency)
                     + " samples, got " + juce::String(instance->getLatencySamples()));
 
     std::vector<float> inputLeft;
@@ -468,7 +491,7 @@ int main(int argc, char* argv[])
 
     const auto reference = renderCoreReference(inputLeft, inputRight);
     const auto plugin = renderPlugin(*instance, inputLeft, inputRight);
-    const double errorNorm = normalizedErrorAfterLatency(reference, plugin, expectedLatency);
+    const double errorNorm = normalizedErrorAfterLatency(reference, plugin, kExpectedLatency);
     const double pluginPeak = peak(plugin);
 
     std::cout << "reference_rms=" << rms(reference)
@@ -477,9 +500,9 @@ int main(int argc, char* argv[])
               << " normalized_error=" << errorNorm
               << " latency_samples=" << instance->getLatencySamples();
 
-    // The VST3 path renders fixed host blocks while the reference deliberately
-    // uses irregular callbacks. Their measured deterministic difference with
-    // the conservative 30-degree XTC defaults is ~2.95e-4 normalized RMS.
+    // The plugin and reference use the same sample-rate-derived XTC filter
+    // policy and callback pattern. The strict bound allows only the small
+    // difference introduced by the VST3 wrapper, state, and parameter adapters.
     if (!std::isfinite(errorNorm) || errorNorm > 3.5e-4)
         return fail("VST3 render sanity failed: plugin output diverged from core reference");
 
@@ -500,7 +523,7 @@ int main(int argc, char* argv[])
                                                 inputLeft,
                                                 inputRight,
                                                 plugin,
-                                                expectedLatency))
+                                                kExpectedLatency))
         return fail("VST3 separate-control editor state round trip failed");
 
     std::cout << "\n";

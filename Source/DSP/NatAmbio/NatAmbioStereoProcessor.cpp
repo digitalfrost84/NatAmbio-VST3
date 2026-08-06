@@ -17,7 +17,7 @@ void NatAmbioStereoProcessor::configureXtc(const XtcStereoConfig& config)
     core.configureXtc(config);
 }
 
-void NatAmbioStereoProcessor::setXtcProcessor(std::shared_ptr<XtcProcessor> processor)
+void NatAmbioStereoProcessor::setXtcProcessor(std::unique_ptr<XtcProcessor> processor)
 {
     core.setXtcProcessor(std::move(processor));
 }

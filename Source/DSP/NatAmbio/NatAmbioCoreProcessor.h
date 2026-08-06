@@ -59,10 +59,11 @@ struct StageCapture {
 class NatAmbioCoreProcessor {
 public:
     NatAmbioCoreProcessor(int sampleRate, int blockSize);
+    ~NatAmbioCoreProcessor();
 
     void prepare(int sampleRate, int blockSize);
     void configureXtc(const XtcStereoConfig& config);
-    void setXtcProcessor(std::shared_ptr<XtcProcessor> processor);
+    void setXtcProcessor(std::unique_ptr<XtcProcessor> processor);
 
     void process(const float* left_in, const float* right_in,
                  float* left_out, float* right_out,
@@ -112,6 +113,9 @@ private:
     void advanceWarmingXtc(const XtcStereoConfig& config, int numSamples, bool allowInstall);
     void installWarmedXtcOwner() noexcept;
     void retireFinishedXtcOwner() noexcept;
+    void reclaimRetiredXtcOwner() noexcept;
+    void discardPendingXtcCommand() noexcept;
+    void clearXtcOwnershipOnStoppedThread() noexcept;
     void warmXtcProcessor(XtcProcessor& processor, const XtcStereoConfig& config);
     void appendXtcHistory(const float* left, const float* right, int numSamples) noexcept;
 
@@ -126,16 +130,20 @@ private:
     std::unique_ptr<NaeProcessor> nae_processor;
     std::unique_ptr<NaeProcessor> fading_nae_processor;
 
-    // setXtcProcessor() is a non-audio producer. The audio thread is the sole
-    // owner of active/warming/fading state; the mailbox coalesces rapid updates
-    // to the newest prepared processor without racing crossfade bookkeeping.
-    std::shared_ptr<XtcProcessor> active_xtc_owner;
-    std::shared_ptr<XtcProcessor> fading_xtc_owner;
-    std::shared_ptr<XtcProcessor> warming_xtc_owner;
-    std::atomic<std::shared_ptr<XtcProcessor>> pending_xtc_owner;
-    std::atomic<std::shared_ptr<XtcProcessor>> retired_xtc_owner;
-    std::atomic<std::uint64_t> xtcSwapGeneration { 0 };
-    std::uint64_t consumedXtcSwapGeneration = 0;
+    // setXtcProcessor() publishes ownership from a non-audio producer. One
+    // tagged atomic word is the complete command: 0 is empty, 1 disables XTC,
+    // and every aligned pointer transfers a prepared processor. This makes
+    // coalescing linearizable without a generation/pointer race.
+    //
+    // The audio thread owns active/warming/fading exclusively. Completed fades
+    // are returned through a one-slot raw-pointer mailbox; if it is occupied,
+    // fading ownership is retained as backpressure. Consequently the audio
+    // thread never destroys a processor or touches shared reference counts.
+    std::unique_ptr<XtcProcessor> active_xtc_owner;
+    std::unique_ptr<XtcProcessor> fading_xtc_owner;
+    std::unique_ptr<XtcProcessor> warming_xtc_owner;
+    std::atomic<std::uintptr_t> pending_xtc_command { 0 };
+    std::atomic<XtcProcessor*> retired_xtc_owner { nullptr };
 
     std::vector<float> sanitized_input_left;
     std::vector<float> sanitized_input_right;

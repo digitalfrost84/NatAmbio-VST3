@@ -1,11 +1,14 @@
 #include "DSP/NatAmbio/NatAmbioCoreProcessor.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <iterator>
 #include <limits>
+#include <memory>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -532,9 +535,8 @@ bool runWarmXtcSwap()
             processSamples(kBlockSize);
         processSamples(73);
 
-        auto replacement = std::make_shared<XtcProcessor>(kSampleRate, kBlockSize);
+        auto replacement = std::make_unique<XtcProcessor>(kSampleRate, kBlockSize);
         replacement->configure(config.xtc);
-        std::weak_ptr<XtcProcessor> firstReplacement = replacement;
         swapped.setXtcProcessor(std::move(replacement));
 
         const int postSwapPattern[] = {31, 225, 73, 183, 256, 19, 237, 128};
@@ -562,7 +564,7 @@ bool runWarmXtcSwap()
         if (!checkLifetime)
             return true;
 
-        auto secondReplacement = std::make_shared<XtcProcessor>(kSampleRate, kBlockSize);
+        auto secondReplacement = std::make_unique<XtcProcessor>(kSampleRate, kBlockSize);
         secondReplacement->configure(config.xtc);
         swapped.setXtcProcessor(std::move(secondReplacement));
         for (int block = 0; block < 32; ++block) {
@@ -571,18 +573,237 @@ bool runWarmXtcSwap()
                 return false;
         }
 
-        auto thirdReplacement = std::make_shared<XtcProcessor>(kSampleRate, kBlockSize);
+        auto thirdReplacement = std::make_unique<XtcProcessor>(kSampleRate, kBlockSize);
         thirdReplacement->configure(config.xtc);
         swapped.setXtcProcessor(std::move(thirdReplacement));
-        if (!firstReplacement.expired()) {
-            std::fprintf(stderr, "retired XTC owner was not reclaimed after subsequent swaps\n");
-            return false;
-        }
         return true;
     };
 
     return runScenario(16, true, "partial-history")
         && runScenario(66, false, "wrapped-history");
+}
+
+bool runXtcOwnershipMailbox()
+{
+    NatAmbioStereoConfig config;
+    config.nae_enabled = false;
+    config.xtc_enabled = true;
+    config.xtc = safeConfig().xtc;
+    config.xtc.filter_len = XTC_FILTER_LEN_MIN;
+    config.xtc.amount = 1.0f;
+
+    NatAmbioCoreProcessor processor(kSampleRate, kBlockSize);
+    processor.configureXtc(config.xtc);
+
+    std::vector<float> inL(kBlockSize, 0.0f), inR(kBlockSize, 0.0f);
+    std::vector<float> outL(kBlockSize, 0.0f), outR(kBlockSize, 0.0f);
+    int absoluteSample = 0;
+    auto processBlock = [&]() {
+        for (int i = 0; i < kBlockSize; ++i, ++absoluteSample) {
+            const double t = static_cast<double>(absoluteSample) / kSampleRate;
+            inL[static_cast<size_t>(i)] = static_cast<float>(
+                0.23 * std::sin(2.0 * M_PI * 503.0 * t)
+                + 0.07 * std::sin(2.0 * M_PI * 1999.0 * t));
+            inR[static_cast<size_t>(i)] = static_cast<float>(
+                0.18 * std::sin(2.0 * M_PI * 733.0 * t + 0.31));
+        }
+        processor.process(inL.data(), inR.data(), outL.data(), outR.data(),
+                          kBlockSize, config);
+        return finiteOutput(outL, outR);
+    };
+
+    for (int block = 0; block < 24; ++block) {
+        if (!processBlock())
+            return false;
+    }
+
+    // A null owner is an explicit disable command, distinct from an empty
+    // mailbox. Let the dry crossfade finish and verify that no stale processor
+    // command is resurrected.
+    processor.setXtcProcessor(std::unique_ptr<XtcProcessor> {});
+    for (int block = 0; block < 8; ++block) {
+        if (!processBlock())
+            return false;
+    }
+    double disabledError = 0.0;
+    if (!processBlock())
+        return false;
+    for (int i = 0; i < kBlockSize; ++i) {
+        const auto index = static_cast<size_t>(i);
+        disabledError = std::max(disabledError,
+                                 std::abs(static_cast<double>(outL[index] - inL[index])));
+        disabledError = std::max(disabledError,
+                                 std::abs(static_cast<double>(outR[index] - inR[index])));
+    }
+    if (disabledError != 0.0) {
+        std::fprintf(stderr, "XTC disable command was not dry: %.9g\n", disabledError);
+        return false;
+    }
+
+    auto enabled = std::make_unique<XtcProcessor>(kSampleRate, kBlockSize);
+    enabled->configure(config.xtc);
+    processor.setXtcProcessor(std::move(enabled));
+    for (int block = 0; block < 40; ++block) {
+        if (!processBlock())
+            return false;
+    }
+
+    double enabledDelta = 0.0;
+    if (!processBlock())
+        return false;
+    for (int i = 0; i < kBlockSize; ++i) {
+        const auto index = static_cast<size_t>(i);
+        enabledDelta += std::abs(static_cast<double>(outL[index] - inL[index]));
+        enabledDelta += std::abs(static_cast<double>(outR[index] - inR[index]));
+    }
+    if (enabledDelta < 1.0e-3) {
+        std::fprintf(stderr, "XTC re-enable command remained dry: %.9g\n", enabledDelta);
+        return false;
+    }
+
+    // Publish prepared owners while the main thread continuously processes.
+    // Rapid exchanges intentionally exercise coalescing, disable tokens, the
+    // one-slot retirement backpressure, and final lifecycle reclamation.
+    constexpr int concurrentRequests = 24;
+    constexpr int checkpointInterval = 4;
+    constexpr int blocksPerCheckpoint = 40;
+    constexpr int finalDisableEpoch = concurrentRequests + 1;
+
+    std::atomic<bool> start { false };
+    std::atomic<int> publishedEpoch { 0 };
+    std::atomic<int> acknowledgedEpoch { 0 };
+    std::atomic<bool> producerDone { false };
+    std::thread producer([&] {
+        while (!start.load(std::memory_order_acquire))
+            std::this_thread::yield();
+
+        for (int request = 0; request < concurrentRequests; ++request) {
+            if (request % 7 == 3) {
+                processor.setXtcProcessor(std::unique_ptr<XtcProcessor> {});
+            } else {
+                auto replacementConfig = config.xtc;
+                replacementConfig.itd_us += request % 5;
+                replacementConfig.azimuth_deg += request % 3;
+                auto replacement = std::make_unique<XtcProcessor>(kSampleRate, kBlockSize);
+                replacement->configure(replacementConfig);
+                processor.setXtcProcessor(std::move(replacement));
+            }
+
+            const int epoch = request + 1;
+            publishedEpoch.store(epoch, std::memory_order_release);
+            if (epoch % checkpointInterval == 0) {
+                while (acknowledgedEpoch.load(std::memory_order_acquire) < epoch)
+                    std::this_thread::yield();
+            }
+        }
+
+        // Make the final concurrent command observable. The audio side must
+        // claim this disable after all coalesced replacements, not merely keep
+        // processing through an arbitrary earlier owner.
+        processor.setXtcProcessor(std::unique_ptr<XtcProcessor> {});
+        publishedEpoch.store(finalDisableEpoch, std::memory_order_release);
+        while (acknowledgedEpoch.load(std::memory_order_acquire) < finalDisableEpoch)
+            std::this_thread::yield();
+        producerDone.store(true, std::memory_order_release);
+    });
+
+    start.store(true, std::memory_order_release);
+    bool finite = true;
+    int acknowledged = 0;
+    while (!producerDone.load(std::memory_order_acquire)
+           || acknowledged < publishedEpoch.load(std::memory_order_acquire)) {
+        const int published = publishedEpoch.load(std::memory_order_acquire);
+        if (published <= acknowledged) {
+            std::this_thread::yield();
+            continue;
+        }
+
+        // Claim at least one published command before releasing a checkpoint.
+        // Continue processing after the acknowledgement so the producer can
+        // publish the next burst while warming/crossfade/retirement advances.
+        finite = processBlock() && finite;
+        acknowledged = published;
+        acknowledgedEpoch.store(acknowledged, std::memory_order_release);
+        for (int block = 1; block < blocksPerCheckpoint; ++block)
+            finite = processBlock() && finite;
+    }
+    producer.join();
+
+    // Drain the last disable even if it arrived behind an in-flight warm/fade.
+    for (int block = 0; block < 96; ++block)
+        finite = processBlock() && finite;
+    if (!finite) {
+        std::fprintf(stderr, "concurrent XTC mailbox processing produced non-finite output\n");
+        return false;
+    }
+
+    double finalDisabledError = 0.0;
+    if (!processBlock())
+        return false;
+    for (int i = 0; i < kBlockSize; ++i) {
+        const auto index = static_cast<size_t>(i);
+        finalDisabledError = std::max(
+            finalDisabledError,
+            std::abs(static_cast<double>(outL[index] - inL[index])));
+        finalDisabledError = std::max(
+            finalDisabledError,
+            std::abs(static_cast<double>(outR[index] - inR[index])));
+    }
+    if (finalDisabledError != 0.0) {
+        std::fprintf(stderr, "final coalesced disable command was not installed: %.9g\n",
+                     finalDisabledError);
+        return false;
+    }
+
+    auto finalReplacement = std::make_unique<XtcProcessor>(kSampleRate, kBlockSize);
+    finalReplacement->configure(config.xtc);
+    processor.setXtcProcessor(std::move(finalReplacement));
+    for (int block = 0; block < 96; ++block) {
+        if (!processBlock())
+            return false;
+    }
+
+    enabledDelta = 0.0;
+    if (!processBlock())
+        return false;
+    for (int i = 0; i < kBlockSize; ++i) {
+        const auto index = static_cast<size_t>(i);
+        enabledDelta += std::abs(static_cast<double>(outL[index] - inL[index]));
+        enabledDelta += std::abs(static_cast<double>(outR[index] - inR[index]));
+    }
+    if (enabledDelta < 1.0e-3) {
+        std::fprintf(stderr, "XTC mailbox did not re-enable after final disable: %.9g\n",
+                     enabledDelta);
+        return false;
+    }
+
+    // reset() may run on a host's realtime thread and must only return or retain
+    // ownership. prepare() is the stopped-audio boundary that drains all raw
+    // mailbox owners before rebuilding the core.
+    processor.reset();
+    auto pendingAtPrepare = std::make_unique<XtcProcessor>(kSampleRate, kBlockSize);
+    pendingAtPrepare->configure(config.xtc);
+    processor.setXtcProcessor(std::move(pendingAtPrepare));
+    processor.prepare(kSampleRate, kBlockSize);
+    processor.configureXtc(config.xtc);
+    if (!processBlock()) {
+        std::fprintf(stderr, "XTC mailbox prepare lifecycle produced non-finite output\n");
+        return false;
+    }
+
+    // Exercise coalesced pending destruction and final raw-command reclamation
+    // at teardown. Leak/ownership sanitizers make this scope an explicit guard.
+    {
+        NatAmbioCoreProcessor teardown(kSampleRate, kBlockSize);
+        auto superseded = std::make_unique<XtcProcessor>(kSampleRate, kBlockSize);
+        superseded->configure(config.xtc);
+        teardown.setXtcProcessor(std::move(superseded));
+        teardown.setXtcProcessor(std::unique_ptr<XtcProcessor> {});
+        auto pendingAtTeardown = std::make_unique<XtcProcessor>(kSampleRate, kBlockSize);
+        pendingAtTeardown->configure(config.xtc);
+        teardown.setXtcProcessor(std::move(pendingAtTeardown));
+    }
+    return true;
 }
 
 bool runWindowChanges()
@@ -640,7 +861,7 @@ int main(int argc, char** argv)
 {
     if (argc > 2) {
         std::fprintf(stderr,
-                     "usage: NatAmbioCoreSafetyTest [pathological|dc|denormal|impulse|variable_blocks|hot_signal|deterministic_adapter|smoothing|xtc_swap|window_changes|all]\n");
+                     "usage: NatAmbioCoreSafetyTest [pathological|dc|denormal|impulse|variable_blocks|hot_signal|deterministic_adapter|smoothing|xtc_swap|xtc_mailbox|window_changes|all]\n");
         return 2;
     }
 
@@ -664,6 +885,8 @@ int main(int argc, char** argv)
         ok = runSmoothingTiming() && ok;
     if (isCase(requested, "xtc_swap"))
         ok = runWarmXtcSwap() && ok;
+    if (isCase(requested, "xtc_mailbox"))
+        ok = runXtcOwnershipMailbox() && ok;
     if (isCase(requested, "window_changes"))
         ok = runWindowChanges() && ok;
 

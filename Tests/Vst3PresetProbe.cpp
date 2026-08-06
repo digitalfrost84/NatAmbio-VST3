@@ -1,8 +1,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
+#include "Vst3HostTestUtils.h"
 
 #include <iostream>
-#include <chrono>
-#include <thread>
 
 #ifndef NATAMBIO_EXPECTED_VERSION
  #define NATAMBIO_EXPECTED_VERSION "2026.7.21"
@@ -18,28 +17,6 @@ int fail(const juce::String& message)
 {
     std::cerr << message << "\n";
     return 1;
-}
-
-void pumpDeferredHostNotifications()
-{
-    std::thread stopper([] {
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        juce::MessageManager::getInstance()->stopDispatchLoop();
-    });
-
-    juce::MessageManager::getInstance()->runDispatchLoop();
-    stopper.join();
-}
-
-juce::File findVst3Bundle(juce::File path)
-{
-    for (int depth = 0; depth < 6; ++depth)
-    {
-        if (path.isDirectory() && path.hasFileExtension("vst3"))
-            return path;
-        path = path.getParentDirectory();
-    }
-    return {};
 }
 
 } // namespace
@@ -68,8 +45,10 @@ int main(int argc, char* argv[])
         format->findAllTypesForFile(descriptions, pluginFile.getFullPathName());
     }
 
-    if (descriptions.isEmpty())
+    if (descriptions.isEmpty()) {
+        natambio::test::printVst3DiscoveryDiagnostics(pluginFile, formatManager);
         return fail("no VST3 plugin descriptions found for: " + pluginFile.getFullPathName());
+    }
 
     const auto& description = *descriptions.getFirst();
     if (description.name != NATAMBIO_EXPECTED_NAME
@@ -79,7 +58,7 @@ int main(int argc, char* argv[])
                     + ", vendor=" + description.manufacturerName
                     + ", version=" + description.version);
 
-    const auto bundle = findVst3Bundle(pluginFile);
+    const auto bundle = natambio::test::findVst3Bundle(pluginFile);
     const auto moduleInfoFile = bundle.getChildFile("Contents")
                                       .getChildFile("Resources")
                                       .getChildFile("moduleinfo.json");
@@ -107,15 +86,23 @@ int main(int argc, char* argv[])
     std::cout << "name=" << instance->getName() << "\n";
     instance->prepareToPlay(48000.0, 512);
     std::cout << "latencyBeforeMessagePump=" << instance->getLatencySamples() << "\n";
-    pumpDeferredHostNotifications();
+
+    // The default five-block NAE history plus the deterministic adapter block
+    // must be advertised to a general-purpose VST3 host for PDC.
+    constexpr int expectedLatencySamples = 5 * 512;
+    if (!natambio::test::pumpMessageLoopUntil(
+            [&instance] { return instance->getLatencySamples() == expectedLatencySamples; },
+            natambio::test::messagePumpTimeout,
+            "contract-probe VST3 latency",
+            error)) {
+        return fail(error + "; observed latency="
+                    + juce::String(instance->getLatencySamples()));
+    }
     std::cout << "latencySamples=" << instance->getLatencySamples() << "\n";
     std::cout << "numPrograms=" << instance->getNumPrograms() << "\n";
     std::cout << "currentProgram=" << instance->getCurrentProgram() << "\n";
     std::cout << "programName0=" << instance->getProgramName(0) << "\n";
 
-    // The default five-block NAE history plus the deterministic adapter block
-    // must be advertised to a general-purpose VST3 host for PDC.
-    constexpr int expectedLatencySamples = 5 * 512;
     if (instance->getLatencySamples() != expectedLatencySamples)
         return fail("expected host-reported latency of "
                     + juce::String(expectedLatencySamples) + " samples");

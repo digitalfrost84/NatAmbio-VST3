@@ -2396,7 +2396,7 @@ void PluginProcessor::rebuildXtcProcessor(const XtcStereoConfig& config)
     if (sampleRate <= 0.0 || natambioProcessor == nullptr)
         return;
 
-    auto newXtcProcessor = std::make_shared<XtcProcessor>(static_cast<int>(sampleRate),
+    auto newXtcProcessor = std::make_unique<XtcProcessor>(static_cast<int>(sampleRate),
                                                           preparedBlockSize.load(std::memory_order_relaxed));
     newXtcProcessor->prepare(static_cast<int>(sampleRate),
                              preparedBlockSize.load(std::memory_order_relaxed));
@@ -2424,7 +2424,7 @@ void PluginProcessor::scheduleXtcProcessorRebuild(const XtcStereoConfig& config)
             || lifecycle != xtcBuildLifecycleGeneration.load(std::memory_order_acquire))
             return;
 
-        auto replacement = std::make_shared<XtcProcessor>(sampleRate, preparedSamplesPerBlock);
+        auto replacement = std::make_unique<XtcProcessor>(sampleRate, preparedSamplesPerBlock);
         replacement->configure(config);
 
         if (request == xtcBuildRequestGeneration.load(std::memory_order_acquire)

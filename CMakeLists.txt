@@ -7,6 +7,50 @@ if(NOT NATAMBIO_VERSION MATCHES "^[0-9][0-9][0-9][0-9]\\.[0-9]+\\.[0-9]+(\\.[0-9
         "NATAMBIO_VERSION must use YYYY.M.D or YYYY.M.D.N; prerelease suffixes belong on the Git tag")
 endif()
 
+option(NATAMBIO_MACOS_UNIVERSAL "Build universal arm64/x86_64 public macOS artifacts" ON)
+
+# These values must be established before project() enables the compilers.
+# A universal binary cannot run on an arm64 macOS version older than 11.0.
+if(CMAKE_HOST_APPLE)
+    set(NATAMBIO_MACOS_DEPLOYMENT_TARGET "11.0" CACHE STRING
+        "Minimum macOS version supported by NatAmbio")
+
+    if(NATAMBIO_MACOS_UNIVERSAL)
+        if(NOT DEFINED CMAKE_OSX_ARCHITECTURES
+           OR CMAKE_OSX_ARCHITECTURES STREQUAL ""
+           OR (DEFINED NATAMBIO_MANAGED_OSX_ARCHITECTURES
+               AND "${CMAKE_OSX_ARCHITECTURES}" STREQUAL
+                   "${NATAMBIO_MANAGED_OSX_ARCHITECTURES}"))
+            set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING
+                "macOS architectures" FORCE)
+            set(NATAMBIO_MANAGED_OSX_ARCHITECTURES "arm64;x86_64" CACHE INTERNAL
+                "CMAKE_OSX_ARCHITECTURES value managed by NatAmbio")
+        else()
+            unset(NATAMBIO_MANAGED_OSX_ARCHITECTURES CACHE)
+        endif()
+    elseif(DEFINED NATAMBIO_MANAGED_OSX_ARCHITECTURES)
+        if("${CMAKE_OSX_ARCHITECTURES}" STREQUAL
+           "${NATAMBIO_MANAGED_OSX_ARCHITECTURES}")
+            unset(CMAKE_OSX_ARCHITECTURES CACHE)
+        endif()
+        unset(NATAMBIO_MANAGED_OSX_ARCHITECTURES CACHE)
+    endif()
+
+    if(NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET
+       OR CMAKE_OSX_DEPLOYMENT_TARGET STREQUAL ""
+       OR (DEFINED NATAMBIO_MANAGED_OSX_DEPLOYMENT_TARGET
+           AND "${CMAKE_OSX_DEPLOYMENT_TARGET}" STREQUAL
+               "${NATAMBIO_MANAGED_OSX_DEPLOYMENT_TARGET}"))
+        set(CMAKE_OSX_DEPLOYMENT_TARGET "${NATAMBIO_MACOS_DEPLOYMENT_TARGET}" CACHE STRING
+            "Minimum macOS deployment version" FORCE)
+        set(NATAMBIO_MANAGED_OSX_DEPLOYMENT_TARGET
+            "${NATAMBIO_MACOS_DEPLOYMENT_TARGET}" CACHE INTERNAL
+            "CMAKE_OSX_DEPLOYMENT_TARGET value managed by NatAmbio")
+    else()
+        unset(NATAMBIO_MANAGED_OSX_DEPLOYMENT_TARGET CACHE)
+    endif()
+endif()
+
 project(NatAmbioVST3 VERSION "${NATAMBIO_VERSION}" LANGUAGES C CXX)
 
 set(NATAMBIO_PRODUCT_NAME "NatAmbio")
@@ -51,10 +95,20 @@ option(NATAMBIO_BUILD_VERIFICATION_DRIVER "Build JUCE verification driver" OFF)
 option(NATAMBIO_BUILD_BENCHMARKS "Build NatAmbio DSP benchmarks" OFF)
 option(NATAMBIO_USE_LEGACY_EDITOR "Build the legacy NatAmbio editor instead of Radar2" OFF)
 option(NATAMBIO_ENABLE_RT_DIAGNOSTICS "Enable realtime timing telemetry in release plugin builds" ON)
-option(NATAMBIO_MACOS_UNIVERSAL "Build universal arm64/x86_64 public macOS artifacts" ON)
 
-if(APPLE AND NATAMBIO_MACOS_UNIVERSAL AND NOT CMAKE_OSX_ARCHITECTURES)
-    set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "macOS architectures" FORCE)
+if(APPLE)
+    set(NATAMBIO_MACOS_CODESIGN_IDENTITY "-" CACHE STRING
+        "codesign identity for the completed VST3 bundle ('-' selects ad-hoc signing)")
+    set(NATAMBIO_MACOS_CODESIGN_HARDENED_RUNTIME "AUTO" CACHE STRING
+        "Enable the hardened runtime while signing: AUTO, ON, or OFF")
+    set_property(CACHE NATAMBIO_MACOS_CODESIGN_HARDENED_RUNTIME PROPERTY STRINGS AUTO ON OFF)
+    set(NATAMBIO_MACOS_CODESIGN_TIMESTAMP "AUTO" CACHE STRING
+        "Request a trusted signing timestamp: AUTO, ON, or OFF")
+    set_property(CACHE NATAMBIO_MACOS_CODESIGN_TIMESTAMP PROPERTY STRINGS AUTO ON OFF)
+    set(NATAMBIO_MACOS_CODESIGN_ENTITLEMENTS "" CACHE FILEPATH
+        "Optional entitlements plist used when signing the completed VST3 bundle")
+    option(NATAMBIO_MACOS_VERIFY_SIGNATURE
+        "Fail the build unless the completed VST3 bundle passes strict codesign verification" ON)
 endif()
 
 set(NATAMBIO_CORE_SOURCES
@@ -336,7 +390,11 @@ if(NATAMBIO_BUILD_VST3)
         JUCE_PLUGINHOST_ARA=0
     )
 
-    if(WIN32)
+    if(APPLE)
+        # This expression resolves to the .vst3 bundle itself. Deriving the
+        # path from the binary location is not portable to Apple generators.
+        set(NATAMBIO_VST3_TEST_PATH "$<TARGET_BUNDLE_DIR:NatAmbio_VST3>")
+    elseif(WIN32)
         set(NATAMBIO_VST3_TEST_PATH "$<TARGET_FILE:NatAmbio_VST3>")
     else()
         set(NATAMBIO_VST3_TEST_PATH "$<TARGET_FILE_DIR:NatAmbio_VST3>/../..")
@@ -381,6 +439,7 @@ if(NATAMBIO_BUILD_VST3)
         )
         target_compile_definitions(NatAmbioHostTestSupport PUBLIC
             JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1
+            JUCE_MODAL_LOOPS_PERMITTED=1
             JUCE_PLUGINHOST_VST3=1
             JUCE_PLUGINHOST_VST=0
             JUCE_PLUGINHOST_AU=0
@@ -556,6 +615,28 @@ if(NATAMBIO_BUILD_VST3)
             target_link_options(NatAmbio_VST3 PRIVATE
                 "/MANIFESTINPUT:${NATAMBIO_DPI_MANIFEST_PATH}")
         endif()
+    endif()
+
+    if(APPLE)
+        # JUCE creates moduleinfo.json in a POST_BUILD command. Append our
+        # signer after juce_add_plugin() and all bundle mutations so the final
+        # signature seals the manifest. Xcode's own signing is disabled for
+        # this target to keep that ordering deterministic across generators.
+        set_target_properties(NatAmbio_VST3 PROPERTIES
+            XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED "NO"
+            XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED "NO")
+
+        add_custom_command(TARGET NatAmbio_VST3 POST_BUILD
+            COMMAND "${CMAKE_COMMAND}"
+                "-DNATAMBIO_BUNDLE_PATH=$<TARGET_BUNDLE_DIR:NatAmbio_VST3>"
+                "-DNATAMBIO_CODESIGN_IDENTITY=${NATAMBIO_MACOS_CODESIGN_IDENTITY}"
+                "-DNATAMBIO_CODESIGN_HARDENED_RUNTIME=${NATAMBIO_MACOS_CODESIGN_HARDENED_RUNTIME}"
+                "-DNATAMBIO_CODESIGN_TIMESTAMP=${NATAMBIO_MACOS_CODESIGN_TIMESTAMP}"
+                "-DNATAMBIO_CODESIGN_ENTITLEMENTS=${NATAMBIO_MACOS_CODESIGN_ENTITLEMENTS}"
+                "-DNATAMBIO_VERIFY_SIGNATURE=${NATAMBIO_MACOS_VERIFY_SIGNATURE}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/SignMacVst3Bundle.cmake"
+            COMMENT "Signing and verifying the completed NatAmbio VST3 bundle"
+            VERBATIM)
     endif()
 
 endif()

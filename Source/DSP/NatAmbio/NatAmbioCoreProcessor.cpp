@@ -8,6 +8,41 @@
 namespace {
 constexpr int kNaeWindowCrossfadeSamples = 2048;
 constexpr int kXtcWarmWorkMultiplier = 4;
+constexpr std::uintptr_t kEmptyXtcCommand = 0;
+constexpr std::uintptr_t kDisableXtcCommand = 1;
+
+static_assert(alignof(XtcProcessor) >= 2,
+              "XTC mailbox reserves the low pointer bit for commands");
+static_assert(std::atomic<std::uintptr_t>::is_always_lock_free,
+              "XTC publication must remain lock-free on the audio thread");
+static_assert(std::atomic<XtcProcessor*>::is_always_lock_free,
+              "XTC retirement must remain lock-free on the audio thread");
+
+bool isXtcProcessorCommand(std::uintptr_t command) noexcept
+{
+    return command != kEmptyXtcCommand
+        && (command & kDisableXtcCommand) == 0;
+}
+
+std::uintptr_t makeXtcProcessorCommand(std::unique_ptr<XtcProcessor> processor) noexcept
+{
+    if (!processor)
+        return kDisableXtcCommand;
+
+    const auto command = reinterpret_cast<std::uintptr_t>(processor.release());
+    return command;
+}
+
+XtcProcessor* xtcProcessorFromCommand(std::uintptr_t command) noexcept
+{
+    return reinterpret_cast<XtcProcessor*>(command);
+}
+
+void destroyXtcProcessorCommand(std::uintptr_t command) noexcept
+{
+    if (isXtcProcessorCommand(command))
+        delete xtcProcessorFromCommand(command);
+}
 
 }
 
@@ -15,6 +50,13 @@ NatAmbioCoreProcessor::NatAmbioCoreProcessor(int sr, int bs)
     : sampleRate(sr), blockSize(bs)
 {
     prepare(sr, bs);
+}
+
+NatAmbioCoreProcessor::~NatAmbioCoreProcessor()
+{
+    // Host lifecycle guarantees that processing has stopped before teardown.
+    // Raw mailbox ownership cannot be left for atomic destructors to leak.
+    clearXtcOwnershipOnStoppedThread();
 }
 
 void NatAmbioCoreProcessor::prepare(int sr, int bs)
@@ -31,13 +73,10 @@ void NatAmbioCoreProcessor::prepare(int sr, int bs)
     }
     fading_nae_processor->prepare(sampleRate, blockSize);
 
-    pending_xtc_owner.store(std::shared_ptr<XtcProcessor> {},
-                            std::memory_order_release);
-    retired_xtc_owner.store(std::shared_ptr<XtcProcessor> {},
-                            std::memory_order_release);
-    xtcSwapGeneration.store(0, std::memory_order_release);
-    consumedXtcSwapGeneration = 0;
-    active_xtc_owner = std::make_shared<XtcProcessor>(sampleRate, blockSize);
+    // prepare() is a stopped-audio lifecycle operation. Reclaim every owner
+    // before rebuilding storage for the new sample rate and block size.
+    clearXtcOwnershipOnStoppedThread();
+    active_xtc_owner = std::make_unique<XtcProcessor>(sampleRate, blockSize);
     active_xtc_owner->prepare(sampleRate, blockSize);
     warming_xtc_owner.reset();
     fading_xtc_owner.reset();
@@ -125,15 +164,16 @@ void NatAmbioCoreProcessor::configureXtc(const XtcStereoConfig& config)
     }
 }
 
-void NatAmbioCoreProcessor::setXtcProcessor(std::shared_ptr<XtcProcessor> processor)
+void NatAmbioCoreProcessor::setXtcProcessor(std::unique_ptr<XtcProcessor> processor)
 {
-    // Reclaim completed fades on the non-audio thread. pending_xtc_owner keeps
-    // only the newest request, so ownership is bounded (active, fading,
-    // pending, and at most one retired owner).
-    auto retired = retired_xtc_owner.exchange(std::shared_ptr<XtcProcessor> {},
-                                               std::memory_order_acq_rel);
-    pending_xtc_owner.store(std::move(processor), std::memory_order_release);
-    xtcSwapGeneration.fetch_add(1, std::memory_order_release);
+    // Reclamation and coalescing happen only on non-audio callers. exchange()
+    // linearizes overlapping publishers and leaves the audio thread with one
+    // indivisible command to claim.
+    reclaimRetiredXtcOwner();
+    const auto command = makeXtcProcessorCommand(std::move(processor));
+    const auto superseded = pending_xtc_command.exchange(command,
+                                                          std::memory_order_acq_rel);
+    destroyXtcProcessorCommand(superseded);
 }
 
 NaeProcessor::PcaAnalysis NatAmbioCoreProcessor::getNaePcaAnalysis() const noexcept
@@ -484,20 +524,22 @@ void NatAmbioCoreProcessor::beginPendingXtcWarm()
     if (warming_xtc_owner || xtcCrossfadeRemaining > 0)
         return;
 
-    const auto generation = xtcSwapGeneration.load(std::memory_order_acquire);
-    if (generation == consumedXtcSwapGeneration)
-        return;
-
     retireFinishedXtcOwner();
     if (fading_xtc_owner)
         return;
 
-    auto replacement = pending_xtc_owner.load(std::memory_order_acquire);
-    consumedXtcSwapGeneration = generation;
-    if (replacement == active_xtc_owner)
+    // Keep the steady-state audio path read-only. The exchange is needed only
+    // after a producer has published a command; a command arriving after the
+    // empty load is intentionally claimed on the next block.
+    if (pending_xtc_command.load(std::memory_order_acquire) == kEmptyXtcCommand)
         return;
 
-    if (!replacement) {
+    const auto command = pending_xtc_command.exchange(kEmptyXtcCommand,
+                                                       std::memory_order_acquire);
+    if (command == kEmptyXtcCommand)
+        return;
+
+    if (command == kDisableXtcCommand) {
         if (active_xtc_owner) {
             fading_xtc_owner = std::move(active_xtc_owner);
             xtcCrossfadeRemaining = xtcCrossfadeLength;
@@ -505,6 +547,7 @@ void NatAmbioCoreProcessor::beginPendingXtcWarm()
         return;
     }
 
+    std::unique_ptr<XtcProcessor> replacement(xtcProcessorFromCommand(command));
     replacement->clearDelayBuffers();
     warming_xtc_owner = std::move(replacement);
     xtcWarmBacklogReadPosition = 0;
@@ -614,13 +657,37 @@ void NatAmbioCoreProcessor::retireFinishedXtcOwner() noexcept
     if (!fading_xtc_owner || xtcCrossfadeRemaining > 0)
         return;
 
-    std::shared_ptr<XtcProcessor> empty;
+    auto* empty = static_cast<XtcProcessor*>(nullptr);
+    auto* finished = fading_xtc_owner.get();
     if (retired_xtc_owner.compare_exchange_strong(empty,
-                                                   fading_xtc_owner,
+                                                   finished,
                                                    std::memory_order_release,
-                                                   std::memory_order_relaxed)) {
-        fading_xtc_owner.reset();
-    }
+                                                   std::memory_order_relaxed))
+        (void) fading_xtc_owner.release();
+}
+
+void NatAmbioCoreProcessor::reclaimRetiredXtcOwner() noexcept
+{
+    // Called only from producer/lifecycle code, never from process().
+    std::unique_ptr<XtcProcessor> retired(
+        retired_xtc_owner.exchange(nullptr, std::memory_order_acq_rel));
+}
+
+void NatAmbioCoreProcessor::discardPendingXtcCommand() noexcept
+{
+    // Called only while audio is stopped. Disable carries no heap ownership.
+    const auto command = pending_xtc_command.exchange(kEmptyXtcCommand,
+                                                       std::memory_order_acq_rel);
+    destroyXtcProcessorCommand(command);
+}
+
+void NatAmbioCoreProcessor::clearXtcOwnershipOnStoppedThread() noexcept
+{
+    discardPendingXtcCommand();
+    reclaimRetiredXtcOwner();
+    warming_xtc_owner.reset();
+    fading_xtc_owner.reset();
+    active_xtc_owner.reset();
 }
 
 void NatAmbioCoreProcessor::warmXtcProcessor(XtcProcessor& processor,
@@ -697,11 +764,14 @@ void NatAmbioCoreProcessor::reset()
 
     if (warming_xtc_owner)
         warming_xtc_owner->reset();
-    // Abort any pending crossfade on full reset
+    // Abort any pending crossfade on full reset. reset() can be reached from a
+    // realtime host callback, so completed ownership is returned rather than
+    // destroyed here. A full retirement slot deliberately retains fading as
+    // bounded backpressure until producer/lifecycle reclamation.
     fadingNaeActive = false;
     naeCrossfadeRemaining = 0;
-    fading_xtc_owner.reset();
     xtcCrossfadeRemaining = 0;
+    retireFinishedXtcOwner();
     lastEffectiveNaeConfigValid = false;
     lastXtcProcessingEnabled = false;
     xtcHistoryWritePosition = 0;
