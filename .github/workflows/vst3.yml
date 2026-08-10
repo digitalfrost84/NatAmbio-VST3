@@ -265,9 +265,9 @@ jobs:
 
           /usr/bin/file "$binary"
           /usr/bin/lipo -archs "$binary"
-          /usr/bin/lipo -verify_arch arm64 x86_64 "$binary"
-          /usr/bin/lipo -verify_arch arm64 x86_64 "$render"
-          /usr/bin/lipo -verify_arch arm64 x86_64 "$contract"
+          /usr/bin/lipo "$binary" -verify_arch arm64 x86_64
+          /usr/bin/lipo "$render" -verify_arch arm64 x86_64
+          /usr/bin/lipo "$contract" -verify_arch arm64 x86_64
 
           /usr/bin/codesign --verify --deep --strict --all-architectures \
             --verbose=4 "$bundle"
@@ -338,7 +338,7 @@ jobs:
             "$packaged_bundle/Contents/Resources/moduleinfo.json"
           /usr/bin/codesign --verify --deep --strict --all-architectures \
             --verbose=4 "$packaged_bundle"
-          /usr/bin/lipo -verify_arch arm64 x86_64 "$packaged_binary"
+          /usr/bin/lipo "$packaged_binary" -verify_arch arm64 x86_64
 
           expected='Assets LICENSE LICENSES NatAmbio.vst3 README.md docs '
           actual="$(
