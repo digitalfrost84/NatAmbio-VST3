@@ -82,7 +82,8 @@ ctest --preset core
 
 ## Install
 
-The 2026.7.21 release provides Windows x64 and Linux x86_64 archives. Download
+The 2026.8.10 release provides Windows x64, Linux x86_64, and universal macOS
+arm64/x86_64 archives. Download
 the appropriate archive from the
 [GitHub Releases page](https://github.com/digitalfrost84/NatAmbio-VST3/releases),
 extract it, and copy the complete `NatAmbio.vst3` bundle to a VST3 plug-in
@@ -91,10 +92,12 @@ folder:
 - Windows (current user): `%LOCALAPPDATA%\Programs\Common\VST3`
 - Windows (all users): `C:\Program Files\Common Files\VST3`
 - Linux (current user): `~/.vst3`
+- macOS (current user): `~/Library/Audio/Plug-Ins/VST3`
 
 Then rescan VST3 plug-ins in your host. NatAmbio requires a 64-bit host and a
-stereo input/output bus. macOS remains buildable from source but is not included
-as a binary in this release.
+stereo input/output bus. The macOS archive is ad-hoc signed, not Developer ID
+signed or notarized. After verifying `SHA256SUMS.txt`, a quarantined download
+may require `xattr -dr com.apple.quarantine NatAmbio.vst3` before first use.
 
 ## Build
 

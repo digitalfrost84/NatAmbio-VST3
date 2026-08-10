@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-set(NATAMBIO_VERSION "2026.7.21" CACHE STRING
+set(NATAMBIO_VERSION "2026.8.10" CACHE STRING
     "Numeric NatAmbio VST3 release version (YYYY.M.D or YYYY.M.D.N)")
 if(NOT NATAMBIO_VERSION MATCHES "^[0-9][0-9][0-9][0-9]\\.[0-9]+\\.[0-9]+(\\.[0-9]+)?$")
     message(FATAL_ERROR
