@@ -1,106 +1,105 @@
-# NatAmbio VST3 visualization
+# Visualization & Technical View
 
-NatAmbio opens in a compact sound-control view. The centre chevron opens the
-technical view, which adds the live **NAE PCA FIELD**, Output Trim, Bypass, and
-system readouts. Closing it returns to the same compact controls without moving
-or changing them.
+NatAmbio opens in a compact control view. Clicking the chevron on the right edge
+expands the technical view, revealing the **NAE PCA FIELD**, Output Trim,
+Bypass, and live system readouts. Collapsing it again leaves the control layout
+untouched.
 
 ![NatAmbio editor with the NAE PCA field expanded](../Assets/Screenshots/natambio-expanded.png)
 
-The field combines three kinds of information on one canvas:
+The canvas layers three separate things on top of each other:
 
-| Layer | Driven by | Visible elements |
+| Layer | Source | What you see |
 | --- | --- | --- |
-| Configured XTC geometry | Azimuth, ITD, ILD Gain, and ILD Alpha | Speaker markers, grey spokes, and red cancellation curves with dots |
-| Measured NAE analysis | The Mid/Side covariance and PCA state used by NAE | Red density cloud and the fine listener-facing direction cue |
-| Measured final output | The stereo signal returned to the host | Left and right speaker halos |
+| Configured XTC geometry | Azimuth, ITD, ILD Gain, and ILD Alpha | Speaker icons, grey spokes, and red curves with dots |
+| Measured NAE analysis | Live Mid/Side covariance & PCA from NAE | Red density cloud and thin direction line from the listener |
+| Measured final output | Stereo signal leaving the plug-in | Soft glow (halos) behind the left and right speaker icons |
 
-The display is an audio instrument, not a room measurement or a literal source
-position map. Loudspeaker response, room reflections, and listening-position
-performance must be measured separately.
+Treat this as an audio instrument, not a room measurement or a literal map of
+where phantom sources sit in your room. Actual acoustic cancellation still has
+to be judged by ear or with a microphone at the listening position.
 
-## Technical controls and status
+## Header controls and status readouts
 
-These controls and readouts appear only while the technical view is open:
+Visible whenever the technical view is open:
 
-| Element | Meaning |
+| Element | What it shows / does |
 | --- | --- |
-| **BYPASS** | Uses the same plug-in bypass parameter exposed to the host. It crossfades between the processed output and the latency-aligned dry path while NAE and XTC remain warm. |
-| **OUTPUT TRIM** | Gain applied to the processed path before bypass blending. Use it to level-match processed and dry playback. |
-| **CPU** | Smoothed processing load relative to the audio-time budget of each block. |
-| **SR** | Current processing sample rate. An offline control instance may show the 48.0 kHz fallback. |
-| **BLOCK** | Most recently processed block or internal chunk size in samples. |
-| **XRUN** | Count of blocks whose measured processing time exceeded their audio-time budget. Click the readout to reset it. |
-| **OVR** | Peak of the processed path after Output Trim and before bypass blending. A peak at or above 0 dBFS latches the marker; click the value or meter to clear it. |
-| **RESPONSE** | Visual settling time for the PCA geometry. It does not change audio processing or latency. |
+| **OUTPUT TRIM** | Processed-path gain (applied before Bypass crossfading), handy for level-matching processed vs. dry audio. |
+| **BYPASS** | Wired to the host's plug-in bypass parameter. Crossfades cleanly to the latency-aligned dry signal while keeping NAE and XTC warm. |
+| **CPU** | Smoothed processing load as a fraction of the audio block's time budget. |
+| **SR** | Active sample rate. An offline editor-only instance falls back to `48.0 kHz`. |
+| **BLOCK** | Size in samples of the most recent host callback (or internal chunk). |
+| **XRUN** | Number of blocks that overran their audio-time budget. Click to reset. |
+| **OVR** | Peak level after Output Trim and before Bypass blending. Latches at `0 dBFS` or above; click the readout or meter to clear it. |
+| **RESPONSE** | Visual smoothing time for the PCA cloud (`0–600 ms`). Strictly visual — no effect on audio or latency. |
 
 ## Reading the NAE PCA field
 
-### Fixed reference lattice
+### Background grid
 
-The faint half-circle is a fixed 180-degree, editor-relative reference. It does
-not rotate or resize when XTC Azimuth changes. The listener reticle remains at
-its centre while the configured speaker overlay moves independently.
+The faint 180-degree semicircle is fixed to the editor window. Changing
+**AZIMUTH** moves only the speaker overlay; the listener reticle stays anchored
+at the centre.
 
-### Configured XTC overlay
+### XTC parameter overlay
 
-The two black speaker markers follow the configured **AZIMUTH**. Grey spokes
-connect them to the listener. The red curves are compact parameter glyphs:
+The two speaker icons follow **AZIMUTH**, linked to the listener by grey spokes.
+The red curves and dots are visual shorthand for the active XTC settings:
 
-- **ILD ALPHA** changes their bend and stroke weight.
-- **ITD** changes the marker spacing along the curves.
-- **ILD GAIN** changes marker visibility according to the configured
-  attenuation.
+- **ILD ALPHA** changes curve bend and line weight.
+- **ITD** changes dot spacing along the curve.
+- **ILD GAIN** changes dot visibility according to the configured attenuation.
 
-These graphics summarize the filter settings. They do not claim to show the
-acoustic cancellation achieved at the listening position.
+They reflect your filter settings, not measured in-room cancellation.
 
-### Measured PCA density
+### Live PCA cloud
 
-NAE forms a covariance matrix over its trailing Mid/Side analysis window. The
-red cloud presents its principal direction and axis ratio on the plug-in output
-timeline:
+NAE computes a 2×2 covariance matrix over its sliding Mid/Side window. The red
+cloud renders that matrix's principal axis and spread, time-aligned to the
+plug-in output:
 
-- An elongated cloud indicates that most covariance energy lies on one
-  principal axis. A rounder cloud means the two axes carry more similar energy.
-- The cloud direction follows the principal Mid/Side axis. Left- and
-  right-heavy material lean to their corresponding side.
-- Current telemetry dominates the image. A few real older frames add subtle
-  motion persistence without creating separate contours.
-- Its reach is fixed and independent of output level or configured speaker
-  angle. It does not represent perceived source distance.
+- A narrow, stretched cloud means most energy sits along one dominant Mid/Side
+  axis; a rounder cloud means energy is spread more evenly across both axes.
+- The tilt follows the dominant axis — left- or right-heavy material leans
+  toward that side.
+- A short trail of recent frames gives subtle motion persistence without
+  turning into ghost outlines.
+- Reach is normalized and independent of output level or speaker angle, so it
+  doesn't indicate loudness or perceived source distance.
 
-The fine red cue leaving the listener reticle shows the same principal
-direction separately. It fades when PCA confidence is too low to support a
+The thin red line extending from the listener reticle points along the same
+principal direction and fades out whenever PCA confidence is too low to call a
 stable direction.
 
-### Output halos
+### Speaker halos
 
-The glow behind each speaker marker follows short-term RMS in the corresponding
-channel of the final stereo signal returned to the host. These halos show level
-and left/right balance; they are separate from the level-independent PCA cloud.
+The glow behind each speaker icon tracks short-term RMS on the left and right
+channels actually returned to the host. Unlike the normalized PCA cloud, the
+halos reflect real output level and L/R balance.
 
 ## RESPONSE and RAW
 
-**RESPONSE** ranges from 0 to 600 ms in 10 ms steps. The default is 300 ms, and
-double-clicking restores it. At 0 ms the readout shows **RAW**, presenting the
-output-aligned PCA direction and shape without extra response smoothing. The
-speaker halos retain their own meter ballistics.
+**RESPONSE** goes from `0` to `600 ms` in `10 ms` steps (default `300 ms`;
+double-click to reset). At `0 ms` it switches to **RAW**, showing output-aligned
+PCA geometry with no extra visual damping. The speaker halos keep their own
+meter ballistics either way.
 
-RESPONSE is stored with plug-in state as an editor preference and is not a host
+`RESPONSE` is saved with the plug-in state as a UI preference, not as a host
 automation parameter.
 
-During full bypass, the PCA analysis continues to follow the warm processed
-path, while the speaker halos follow the latency-aligned dry signal returned to
-the host.
+When **BYPASS** is engaged, the PCA cloud keeps tracking the warm processed path
+while the speaker halos switch to the latency-aligned dry signal going to the
+host.
 
-## Offline and stale-data behaviour
+## Offline behaviour and Windows shared telemetry
 
-Configured speaker geometry remains visible without live audio. The PCA cloud,
-direction cue, and output halos require fresh telemetry and fade or clear when
-the matching audio stream becomes stale.
+Without live audio, the configured speaker geometry stays visible while the PCA
+cloud, direction cue, and halos fade out once telemetry goes stale.
 
-On Windows, NatAmbio can carry its fixed-size telemetry snapshots between
-separate audio and editor processes through plug-in-owned shared memory. Other
-platforms use the in-process path. Telemetry contains measurements and counters,
-not raw audio or parameter state.
+On Windows, hosts that run audio processing and the plug-in editor in separate
+processes can still show live visuals: NatAmbio passes compact fixed-size
+telemetry snapshots through plug-in-owned shared memory (read-only on the editor
+side, writer-owned lease on the audio side). macOS and Linux use the in-process
+path. Snapshots only carry metering/PCA numbers and counters — never raw audio
+or parameter state.

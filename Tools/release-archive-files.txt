@@ -1,5 +1,6 @@
 Assets/Fonts/Inter-LICENSE.txt
 Assets/Fonts/Recursive-LICENSE.txt
+Assets/Screenshots/natambio-asym.png
 Assets/Screenshots/natambio-expanded.png
 Assets/Screenshots/natambio-vst3.png
 LICENSE

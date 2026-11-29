@@ -4,7 +4,7 @@
 #include <iostream>
 
 #ifndef NATAMBIO_EXPECTED_VERSION
- #define NATAMBIO_EXPECTED_VERSION "2026.8.10"
+ #define NATAMBIO_EXPECTED_VERSION "2026.11.29"
 #endif
 
 #ifndef NATAMBIO_EXPECTED_NAME
@@ -89,7 +89,9 @@ int main(int argc, char* argv[])
 
     // The default five-block NAE history plus the deterministic adapter block
     // must be advertised to a general-purpose VST3 host for PDC.
-    constexpr int expectedLatencySamples = 5 * 512;
+    // Five NAE window blocks plus the 64-sample (1.33 ms at 48 kHz) model
+    // delay of the default fractional-ITD XTC design.
+    constexpr int expectedLatencySamples = 5 * 512 + 64;
     if (!natambio::test::pumpMessageLoopUntil(
             [&instance] { return instance->getLatencySamples() == expectedLatencySamples; },
             natambio::test::messagePumpTimeout,

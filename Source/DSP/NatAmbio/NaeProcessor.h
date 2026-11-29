@@ -105,7 +105,9 @@ public:
                               float* left_out, float* right_out,
                               int numSamples, const NaeStereoConfig& config,
                               const double* gainMainDb,
-                              const double* gainAmbDb);
+                              const double* gainAmbDb,
+                              const double* ambBalanceDb = nullptr,
+                              const double* mainBalanceDb = nullptr);
 
     void process(const float* left_in, const float* right_in,
                  float* left_out, float* right_out,
@@ -227,7 +229,9 @@ private:
                            int num_samples, const NaeStereoConfig& config,
                            float* left_out, float* right_out,
                            const double* gainMainDb,
-                           const double* gainAmbDb);
+                           const double* gainAmbDb,
+                           const double* ambBalanceDb,
+                           const double* mainBalanceDb);
 
     int clampSteps(int window_length) const;
     void reconcileWindowSteps(int new_steps, int num_samples);

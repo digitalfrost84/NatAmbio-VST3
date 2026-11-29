@@ -28,6 +28,8 @@ public:
 private:
     void configureControls();
     void updateVisualizationMode();
+    void updateAsymmetricState();
+    void updateSymmetricCompareState();
 
     PluginProcessor& processor;
     Radar2StatsComponent systemStats;
@@ -48,6 +50,10 @@ private:
     juce::Slider naeFrontSlider;
     juce::Label naeAmbienceLabel;
     juce::Slider naeAmbienceSlider;
+    juce::Label naeFrontBalanceLabel;
+    juce::Slider naeFrontBalanceSlider;
+    juce::Label naeBalanceLabel;
+    juce::Slider naeBalanceSlider;
     juce::Label naeWindowLabel;
     juce::Slider naeWindowSlider;
 
@@ -62,19 +68,42 @@ private:
     juce::Label xtcBassRolloffLabel;
     juce::Slider xtcBassRolloffSlider;
 
+    // Upstream 1.1.2 asymmetric XTC. The ASYM switch sits in the XTC section
+    // title; the right-speaker rows appear only while ASYM is on, so the
+    // symmetric layout keeps its rhythm.
+    juce::Label xtcAsymLabel;
+    juce::ToggleButton xtcAsymButton;
+    // SYM audition switch: compares the stored asymmetric tuning against the
+    // plain symmetric setup without changing any value. The overridden
+    // controls are dimmed while it is on.
+    juce::Label xtcSymCompareLabel;
+    juce::ToggleButton xtcSymCompareButton;
+    juce::Label xtcIldRightLabel;
+    juce::Slider xtcIldRightSlider;
+    juce::Label xtcItdRightLabel;
+    juce::Slider xtcItdRightSlider;
+
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> outputTrimAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> naeFrontAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> naeAmbienceAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> naeFrontBalanceAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> naeBalanceAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> naeWindowAttachment;
     std::unique_ptr<juce::ParameterAttachment> xtcIldAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> xtcAzimuthAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> xtcItdAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> xtcAlphaAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> xtcBassRolloffAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> xtcAsymAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> xtcSymCompareAttachment;
+    std::unique_ptr<juce::ParameterAttachment> xtcIldRightAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> xtcItdRightAttachment;
 
     bool updatingXtcIldFromParameter = false;
     bool xtcIldGestureActive = false;
+    bool updatingXtcIldRightFromParameter = false;
+    bool xtcIldRightGestureActive = false;
     bool fieldVisible = false;
     bool showingClassicRadar = false;
 

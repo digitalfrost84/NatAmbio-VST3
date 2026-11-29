@@ -102,6 +102,24 @@ juce::String dbText(double value, double step)
     return juce::String(roundToStep(value, step), 1) + " dB";
 }
 
+// Output balance: positive attenuates the left speaker feed, so the text names
+// the side the image moves toward.
+juce::String balanceText(double value, double step)
+{
+    const auto rounded = roundToStep(value, step);
+    if (std::abs(rounded) < 0.0001)
+        return "C";
+    return juce::String(rounded > 0.0 ? "R " : "L ")
+        + juce::String(std::abs(rounded), 1) + " dB";
+}
+
+double parseBalance(juce::String text, double step)
+{
+    const bool left = text.containsIgnoreCase("L");
+    const double magnitude = std::abs(parseNumber(text, step));
+    return left ? -magnitude : magnitude;
+}
+
 juce::String microsecondsText(double value)
 {
     return juce::String(juce::roundToInt(value)) + " "
@@ -238,12 +256,18 @@ void Radar2ControlPanel::configureControls()
         "Bypass NatAmbio processing using the plug-in bypass parameter.");
     configureLegend(naeFrontLabel, "FRONT", juce::Justification::centred);
     configureLegend(naeAmbienceLabel, "AMBIENCE", juce::Justification::centred);
+    configureLegend(naeFrontBalanceLabel, "FRONT BALANCE");
+    configureLegend(naeBalanceLabel, "AMB BALANCE");
     configureLegend(naeWindowLabel, "WINDOW BLOCKS");
     configureLegend(xtcIldLabel, "ILD GAIN");
     configureLegend(xtcAzimuthLabel, "AZIMUTH");
     configureLegend(xtcItdLabel, "ITD");
     configureLegend(xtcAlphaLabel, "ILD ALPHA");
     configureLegend(xtcBassRolloffLabel, "BASS ROLLOFF");
+    configureLegend(xtcIldRightLabel, "ILD GAIN R");
+    configureLegend(xtcItdRightLabel, "ITD R");
+    configureLegend(xtcAsymLabel, "ASYM", juce::Justification::centredRight);
+    configureLegend(xtcSymCompareLabel, "SYM", juce::Justification::centredRight);
 
     configureHorizontal(outputTrimSlider, PluginParameters::outputTrimMin,
                         PluginParameters::outputTrimMax, PluginParameters::outputTrimStep, 62);
@@ -287,6 +311,38 @@ void Radar2ControlPanel::configureControls()
     };
     naeAmbienceSlider.setDoubleClickReturnValue(true, PluginParameters::naeAmbienceGainDefault);
 
+    configureHorizontal(naeFrontBalanceSlider, PluginParameters::naeFrontBalanceMin,
+                        PluginParameters::naeFrontBalanceMax,
+                        PluginParameters::naeFrontBalanceStep, 60);
+    naeFrontBalanceSlider.setName("NAE Front Balance");
+    naeFrontBalanceSlider.setTitle("Front Balance");
+    naeFrontBalanceSlider.setDescription(
+        "Tilts only the extracted front (principal) component left or right, before XTC. "
+        "R attenuates the left front, L the right. Centres the image without touching ambience.");
+    naeFrontBalanceSlider.textFromValueFunction = [] (double value) {
+        return balanceText(value, PluginParameters::naeFrontBalanceStep);
+    };
+    naeFrontBalanceSlider.valueFromTextFunction = [] (const juce::String& text) {
+        return parseBalance(text, PluginParameters::naeFrontBalanceStep);
+    };
+    naeFrontBalanceSlider.setDoubleClickReturnValue(true, PluginParameters::naeFrontBalanceDefault);
+
+    configureHorizontal(naeBalanceSlider, PluginParameters::naeAmbienceBalanceMin,
+                        PluginParameters::naeAmbienceBalanceMax,
+                        PluginParameters::naeAmbienceBalanceStep, 60);
+    naeBalanceSlider.setName("NAE Ambience Balance");
+    naeBalanceSlider.setTitle("Ambience Balance");
+    naeBalanceSlider.setDescription(
+        "Tilts only the extracted ambience left or right, before XTC. "
+        "R attenuates the left ambience, L the right.");
+    naeBalanceSlider.textFromValueFunction = [] (double value) {
+        return balanceText(value, PluginParameters::naeAmbienceBalanceStep);
+    };
+    naeBalanceSlider.valueFromTextFunction = [] (const juce::String& text) {
+        return parseBalance(text, PluginParameters::naeAmbienceBalanceStep);
+    };
+    naeBalanceSlider.setDoubleClickReturnValue(true, PluginParameters::naeAmbienceBalanceDefault);
+
     configureHorizontal(naeWindowSlider, PluginParameters::naeWindowLengthMin,
                         PluginParameters::naeWindowLengthMax, PluginParameters::naeWindowLengthStep, 34);
     naeWindowSlider.setName("NAE Window Blocks");
@@ -316,6 +372,21 @@ void Radar2ControlPanel::configureControls()
     };
     xtcIldSlider.setDoubleClickReturnValue(true, -PluginParameters::xtcIldDefault);
 
+    configureHorizontal(xtcIldRightSlider, -PluginParameters::xtcIldMax,
+                        -PluginParameters::xtcIldMin, PluginParameters::xtcIldStep, 68);
+    xtcIldRightSlider.setName("XTC ILD Right");
+    xtcIldRightSlider.textFromValueFunction = [] (double value) {
+        return dbText(value, PluginParameters::xtcIldStep);
+    };
+    xtcIldRightSlider.valueFromTextFunction = [] (const juce::String& text) {
+        auto value = parseNumber(text, PluginParameters::xtcIldStep);
+        if (value > 0.0)
+            value = -value;
+        return juce::jlimit(static_cast<double>(-PluginParameters::xtcIldMax),
+                            static_cast<double>(-PluginParameters::xtcIldMin), value);
+    };
+    xtcIldRightSlider.setDoubleClickReturnValue(true, -PluginParameters::xtcIldRightDefault);
+
     configureHorizontal(xtcAzimuthSlider, PluginParameters::xtcAzimuthMin,
                         PluginParameters::xtcAzimuthMax, PluginParameters::xtcAzimuthStep, 48);
     xtcAzimuthSlider.setName("XTC Azimuth");
@@ -335,6 +406,15 @@ void Radar2ControlPanel::configureControls()
         return parseMicroseconds(text);
     };
     xtcItdSlider.setDoubleClickReturnValue(true, PluginParameters::xtcItdDefault);
+
+    configureHorizontal(xtcItdRightSlider, PluginParameters::xtcItdMin,
+                        PluginParameters::xtcItdMax, PluginParameters::xtcItdStep, 58);
+    xtcItdRightSlider.setName("XTC ITD Right");
+    xtcItdRightSlider.textFromValueFunction = [] (double value) { return microsecondsText(value); };
+    xtcItdRightSlider.valueFromTextFunction = [] (const juce::String& text) {
+        return parseMicroseconds(text);
+    };
+    xtcItdRightSlider.setDoubleClickReturnValue(true, PluginParameters::xtcItdRightDefault);
 
     configureHorizontal(xtcAlphaSlider, PluginParameters::xtcIldAlphaMin,
                         PluginParameters::xtcIldAlphaMax, PluginParameters::xtcIldAlphaStep, 48);
@@ -364,21 +444,47 @@ void Radar2ControlPanel::configureControls()
     xtcBassRolloffSlider.setDoubleClickReturnValue(
         true, PluginParameters::xtcIldSlopeStartDefault);
 
+    xtcAsymButton.setName("XTC Asymmetric");
+    xtcAsymButton.setTitle("Asymmetric XTC");
+    xtcAsymButton.setDescription(
+        "Asymmetric XTC (upstream xtc_asym): the right speaker gets its own ITD and "
+        "ILD. Off, both speakers use ILD GAIN and ITD.");
+    xtcAsymButton.onClick = [this] {
+        updateAsymmetricState();
+        updateSymmetricCompareState();
+    };
+
+    xtcSymCompareButton.setName("XTC Symmetric Compare");
+    xtcSymCompareButton.setTitle("Symmetric compare");
+    xtcSymCompareButton.setDescription(
+        "Audition the plain symmetric setup: both speakers use the gentler "
+        "side's ILD GAIN and ITD (the larger attenuation), and Front and "
+        "Ambience Balance sit at centre. Your values are kept; switch off "
+        "to return to them.");
+    xtcSymCompareButton.onClick = [this] { updateSymmetricCompareState(); };
+
     // Radar 2 control grammar: XTC rows share one compact rail length. Output
     // Trim and Window Blocks intentionally remain full-width utility controls.
     for (auto* slider : { &xtcIldSlider, &xtcAzimuthSlider, &xtcItdSlider,
-                          &xtcAlphaSlider, &xtcBassRolloffSlider })
+                          &xtcAlphaSlider, &xtcBassRolloffSlider,
+                          &xtcIldRightSlider, &xtcItdRightSlider })
         slider->getProperties().set("natambioRailInset", 8);
 
-    for (auto* component : std::array<juce::Component*, 27> {
+    for (auto* component : std::array<juce::Component*, 39> {
             &brandLabel, &straplineLabel, &fieldToggleButton,
             &systemStats, &outputTrimLabel, &outputTrimValueLabel, &outputTrimSlider,
             &bypassLabel, &bypassButton,
             &naeFrontLabel, &naeFrontSlider, &naeAmbienceLabel, &naeAmbienceSlider,
+            &naeFrontBalanceLabel, &naeFrontBalanceSlider,
+            &naeBalanceLabel, &naeBalanceSlider,
             &naeWindowLabel, &naeWindowSlider,
             &xtcIldLabel, &xtcIldSlider, &xtcAzimuthLabel, &xtcAzimuthSlider,
             &xtcItdLabel, &xtcItdSlider, &xtcAlphaLabel, &xtcAlphaSlider,
-            &xtcBassRolloffLabel, &xtcBassRolloffSlider, &xtcRadar, &classicRadar })
+            &xtcBassRolloffLabel, &xtcBassRolloffSlider,
+            &xtcAsymLabel, &xtcAsymButton,
+            &xtcSymCompareLabel, &xtcSymCompareButton,
+            &xtcIldRightLabel, &xtcIldRightSlider, &xtcItdRightLabel, &xtcItdRightSlider,
+            &xtcRadar, &classicRadar })
         addAndMakeVisible(*component);
 
     // Header utility text is painted directly to match the monitoring strip's
@@ -398,6 +504,10 @@ void Radar2ControlPanel::configureControls()
         state, PluginParameters::naeFrontGainID, naeFrontSlider);
     naeAmbienceAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
         state, PluginParameters::naeAmbienceGainID, naeAmbienceSlider);
+    naeFrontBalanceAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
+        state, PluginParameters::naeFrontBalanceID, naeFrontBalanceSlider);
+    naeBalanceAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
+        state, PluginParameters::naeAmbienceBalanceID, naeBalanceSlider);
     naeWindowAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
         state, PluginParameters::naeWindowLengthID, naeWindowSlider);
     xtcAzimuthAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
@@ -408,6 +518,12 @@ void Radar2ControlPanel::configureControls()
         state, PluginParameters::xtcIldAlphaID, xtcAlphaSlider);
     xtcBassRolloffAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
         state, PluginParameters::xtcIldSlopeStartID, xtcBassRolloffSlider);
+    xtcItdRightAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
+        state, PluginParameters::xtcItdRightID, xtcItdRightSlider);
+    xtcAsymAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+        state, PluginParameters::xtcAsymmetricID, xtcAsymButton);
+    xtcSymCompareAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+        state, PluginParameters::xtcSymmetricCompareID, xtcSymCompareButton);
 
     if (auto* parameter = state.getParameter(PluginParameters::xtcIldID))
     {
@@ -417,6 +533,7 @@ void Radar2ControlPanel::configureControls()
                 updatingXtcIldFromParameter = true;
                 xtcIldSlider.setValue(-std::abs(attenuation), juce::dontSendNotification);
                 updatingXtcIldFromParameter = false;
+                updateSymmetricCompareState();
             });
         xtcIldAttachment->sendInitialUpdate();
     }
@@ -443,6 +560,41 @@ void Radar2ControlPanel::configureControls()
         xtcIldGestureActive = false;
     };
 
+    if (auto* parameter = state.getParameter(PluginParameters::xtcIldRightID))
+    {
+        xtcIldRightAttachment = std::make_unique<juce::ParameterAttachment>(
+            *parameter,
+            [this] (float attenuation) {
+                updatingXtcIldRightFromParameter = true;
+                xtcIldRightSlider.setValue(-std::abs(attenuation), juce::dontSendNotification);
+                updatingXtcIldRightFromParameter = false;
+                updateSymmetricCompareState();
+            });
+        xtcIldRightAttachment->sendInitialUpdate();
+    }
+
+    xtcIldRightSlider.onDragStart = [this] {
+        if (xtcIldRightAttachment != nullptr)
+        {
+            xtcIldRightAttachment->beginGesture();
+            xtcIldRightGestureActive = true;
+        }
+    };
+    xtcIldRightSlider.onValueChange = [this] {
+        if (updatingXtcIldRightFromParameter || xtcIldRightAttachment == nullptr)
+            return;
+        const float attenuation = static_cast<float>(std::abs(xtcIldRightSlider.getValue()));
+        if (xtcIldRightGestureActive)
+            xtcIldRightAttachment->setValueAsPartOfGesture(attenuation);
+        else
+            xtcIldRightAttachment->setValueAsCompleteGesture(attenuation);
+    };
+    xtcIldRightSlider.onDragEnd = [this] {
+        if (xtcIldRightAttachment != nullptr && xtcIldRightGestureActive)
+            xtcIldRightAttachment->endGesture();
+        xtcIldRightGestureActive = false;
+    };
+
     // Attachments replace custom formatting; restore Radar 2 units and precision.
     outputTrimSlider.textFromValueFunction = [] (double v) { return dbText(v, PluginParameters::outputTrimStep); };
     outputTrimSlider.valueFromTextFunction = [] (const juce::String& text) { return parseNumber(text, PluginParameters::outputTrimStep); };
@@ -456,6 +608,10 @@ void Radar2ControlPanel::configureControls()
     naeFrontSlider.valueFromTextFunction = [] (const juce::String& text) { return parseNumber(text, PluginParameters::naeFrontGainStep); };
     naeAmbienceSlider.textFromValueFunction = [] (double v) { return dbText(v, PluginParameters::naeAmbienceGainStep); };
     naeAmbienceSlider.valueFromTextFunction = [] (const juce::String& text) { return parseNumber(text, PluginParameters::naeAmbienceGainStep); };
+    naeFrontBalanceSlider.textFromValueFunction = [] (double v) { return balanceText(v, PluginParameters::naeFrontBalanceStep); };
+    naeFrontBalanceSlider.valueFromTextFunction = [] (const juce::String& text) { return parseBalance(text, PluginParameters::naeFrontBalanceStep); };
+    naeBalanceSlider.textFromValueFunction = [] (double v) { return balanceText(v, PluginParameters::naeAmbienceBalanceStep); };
+    naeBalanceSlider.valueFromTextFunction = [] (const juce::String& text) { return parseBalance(text, PluginParameters::naeAmbienceBalanceStep); };
     naeWindowSlider.textFromValueFunction = [] (double v) { return juce::String(juce::roundToInt(v)); };
     naeWindowSlider.valueFromTextFunction = [] (const juce::String& text) { return parseNumber(text, PluginParameters::naeWindowLengthStep); };
     xtcAzimuthSlider.textFromValueFunction = [] (double v) { return juce::String(juce::roundToInt(v)) + juce::String::charToString(0x00b0); };
@@ -466,16 +622,67 @@ void Radar2ControlPanel::configureControls()
     xtcAlphaSlider.valueFromTextFunction = [] (const juce::String& text) { return parseNumber(text, PluginParameters::xtcIldAlphaStep); };
     xtcBassRolloffSlider.textFromValueFunction = [] (double v) { return juce::String(juce::roundToInt(v)) + " Hz"; };
     xtcBassRolloffSlider.valueFromTextFunction = [] (const juce::String& text) { return parseNumber(text, PluginParameters::xtcIldSlopeStartStep); };
+    xtcItdRightSlider.textFromValueFunction = [] (double v) { return microsecondsText(v); };
+    xtcItdRightSlider.valueFromTextFunction = [] (const juce::String& text) { return parseMicroseconds(text); };
 
     for (auto* slider : { &outputTrimSlider, &naeFrontSlider, &naeAmbienceSlider,
-                          &naeWindowSlider, &xtcIldSlider, &xtcAzimuthSlider,
-                          &xtcItdSlider, &xtcAlphaSlider, &xtcBassRolloffSlider })
+                          &naeFrontBalanceSlider, &naeBalanceSlider, &naeWindowSlider,
+                          &xtcIldSlider, &xtcAzimuthSlider,
+                          &xtcItdSlider, &xtcAlphaSlider, &xtcBassRolloffSlider,
+                          &xtcIldRightSlider, &xtcItdRightSlider })
         slider->updateText();
 
     outputTrimValueLabel.setText(
         dbText(outputTrimSlider.getValue(), PluginParameters::outputTrimStep),
         juce::dontSendNotification);
 
+    updateAsymmetricState();
+    updateSymmetricCompareState();
+}
+
+void Radar2ControlPanel::updateSymmetricCompareState()
+{
+    const bool comparing = xtcSymCompareButton.getToggleState();
+    const bool asymmetric = xtcAsymButton.getToggleState();
+    // The values stay editable; dimming only says "not in effect right now".
+    // Both balances are always overridden. With ASYM on, the side with the
+    // smaller attenuation is the one SYM drops (the sliders show attenuation
+    // as a negative number, so the gentler side is the more negative one;
+    // a tie keeps the left), and the ASYM switch itself is out of effect.
+    const float dimmed = 0.4f;
+    const float balanceAlpha = comparing ? dimmed : 1.0f;
+    for (auto* component : std::array<juce::Component*, 4> {
+            &naeFrontBalanceLabel, &naeFrontBalanceSlider,
+            &naeBalanceLabel, &naeBalanceSlider })
+        component->setAlpha(balanceAlpha);
+
+    const bool overridesSides = comparing && asymmetric;
+    const bool leftGentler = xtcIldSlider.getValue() <= xtcIldRightSlider.getValue();
+    const float leftAlpha = (overridesSides && !leftGentler) ? dimmed : 1.0f;
+    const float rightAlpha = (overridesSides && leftGentler) ? dimmed : 1.0f;
+    for (auto* component : std::array<juce::Component*, 4> {
+            &xtcIldLabel, &xtcIldSlider, &xtcItdLabel, &xtcItdSlider })
+        component->setAlpha(leftAlpha);
+    for (auto* component : std::array<juce::Component*, 4> {
+            &xtcIldRightLabel, &xtcIldRightSlider, &xtcItdRightLabel, &xtcItdRightSlider })
+        component->setAlpha(rightAlpha);
+    xtcAsymLabel.setAlpha(overridesSides ? dimmed : 1.0f);
+    xtcAsymButton.setAlpha(overridesSides ? dimmed : 1.0f);
+    repaint();
+}
+
+void Radar2ControlPanel::updateAsymmetricState()
+{
+    const bool enabled = xtcAsymButton.getToggleState();
+    // With ASYM on, the existing controls become the left speaker's values and
+    // the right-speaker rows join the column.
+    xtcIldLabel.setText(enabled ? "ILD GAIN L" : "ILD GAIN", juce::dontSendNotification);
+    xtcItdLabel.setText(enabled ? "ITD L" : "ITD", juce::dontSendNotification);
+    for (auto* component : std::array<juce::Component*, 4> {
+            &xtcIldRightLabel, &xtcIldRightSlider, &xtcItdRightLabel, &xtcItdRightSlider })
+        component->setVisible(enabled);
+    resized();
+    repaint();
 }
 
 void Radar2ControlPanel::setFieldVisible(bool shouldShow)
@@ -743,6 +950,10 @@ void Radar2ControlPanel::resized()
     auto naeBody = layout.nae.withTrimmedTop(px(31.0f));
     auto windowArea = naeBody.removeFromBottom(px(42.0f));
     naeBody.removeFromBottom(px(12.0f));
+    auto balanceArea = naeBody.removeFromBottom(px(42.0f));
+    naeBody.removeFromBottom(px(12.0f));
+    auto frontBalanceArea = naeBody.removeFromBottom(px(42.0f));
+    naeBody.removeFromBottom(px(12.0f));
     const int faderGap = px(8.0f);
     auto frontArea = naeBody.removeFromLeft((naeBody.getWidth() - faderGap) / 2);
     naeBody.removeFromLeft(faderGap);
@@ -752,8 +963,33 @@ void Radar2ControlPanel::resized()
     naeFrontSlider.setBounds(frontArea.reduced(px(5.0f), 0));
     naeAmbienceLabel.setBounds(ambienceArea.removeFromTop(px(17.0f)));
     naeAmbienceSlider.setBounds(ambienceArea.reduced(px(5.0f), 0));
+    naeFrontBalanceLabel.setBounds(frontBalanceArea.withHeight(px(18.0f)).withTrimmedRight(px(60.0f)));
+    naeFrontBalanceSlider.setBounds(frontBalanceArea);
+    naeBalanceLabel.setBounds(balanceArea.withHeight(px(18.0f)).withTrimmedRight(px(60.0f)));
+    naeBalanceSlider.setBounds(balanceArea);
     naeWindowLabel.setBounds(windowArea.withHeight(px(18.0f)).withTrimmedRight(px(34.0f)));
     naeWindowSlider.setBounds(windowArea);
+
+    // XTC title strip: the algorithm selector and the ASYM switch share the
+    // 20 px title line with the painted section header, right-aligned.
+    {
+        auto xtcTitle = layout.xtc.withHeight(px(20.0f));
+        const int toggleHeight = juce::jmin(px(14.0f), xtcTitle.getHeight());
+        const auto toggleArea = xtcTitle.removeFromRight(px(31.0f));
+        xtcAsymButton.setBounds(toggleArea.getX(),
+                                xtcTitle.getCentreY() - toggleHeight / 2,
+                                toggleArea.getWidth(), toggleHeight);
+        xtcTitle.removeFromRight(px(6.0f));
+        xtcAsymLabel.setBounds(xtcTitle.removeFromRight(px(34.0f)));
+        // SYM audition switch, same grammar, to the left of ASYM.
+        xtcTitle.removeFromRight(px(14.0f));
+        const auto compareArea = xtcTitle.removeFromRight(px(31.0f));
+        xtcSymCompareButton.setBounds(compareArea.getX(),
+                                      xtcTitle.getCentreY() - toggleHeight / 2,
+                                      compareArea.getWidth(), toggleHeight);
+        xtcTitle.removeFromRight(px(6.0f));
+        xtcSymCompareLabel.setBounds(xtcTitle.removeFromRight(px(28.0f)));
+    }
 
     auto xtcBody = layout.xtc.withTrimmedTop(px(31.0f));
 
@@ -770,18 +1006,23 @@ void Radar2ControlPanel::resized()
     // in four equal intervals between the five controls.  Bass Rolloff is not
     // a layout exception; treating it as a separate bottom block creates an
     // immediately visible rhythm error.
+    // The original five rows in the symmetric layout; the two right-speaker
+    // rows join only while ASYM is on, so the rhythm is computed from the rows
+    // actually shown.
+    const bool asymmetricRows = xtcAsymButton.getToggleState();
+    const int rowCount = asymmetricRows ? 7 : 5;
     const int controlHeight = juce::jmax(
-        1, juce::jmin(px(42.0f), xtcBody.getHeight() / 5));
+        1, juce::jmin(px(42.0f), xtcBody.getHeight() / rowCount));
     const int distributedSpace = juce::jmax(
-        0, xtcBody.getHeight() - controlHeight * 5);
-    const int controlGap = distributedSpace / 4;
-    const int extraGapPixels = distributedSpace % 4;
+        0, xtcBody.getHeight() - controlHeight * rowCount);
+    const int controlGap = distributedSpace / (rowCount - 1);
+    const int extraGapPixels = distributedSpace % (rowCount - 1);
     int controlIndex = 0;
     auto takeRow = [&] (juce::Label& label, juce::Slider& slider) {
         auto row = xtcBody.removeFromTop(
             juce::jmin(controlHeight, xtcBody.getHeight()));
         placeHorizontal(row, label, slider);
-        if (controlIndex < 4)
+        if (controlIndex < rowCount - 1)
         {
             const int gap = controlGap + (controlIndex < extraGapPixels ? 1 : 0);
             xtcBody.removeFromTop(juce::jmin(gap, xtcBody.getHeight()));
@@ -789,8 +1030,22 @@ void Radar2ControlPanel::resized()
         ++controlIndex;
     };
     takeRow(xtcIldLabel, xtcIldSlider);
+    if (asymmetricRows)
+        takeRow(xtcIldRightLabel, xtcIldRightSlider);
+    else
+    {
+        xtcIldRightLabel.setBounds({});
+        xtcIldRightSlider.setBounds({});
+    }
     takeRow(xtcAzimuthLabel, xtcAzimuthSlider);
     takeRow(xtcItdLabel, xtcItdSlider);
+    if (asymmetricRows)
+        takeRow(xtcItdRightLabel, xtcItdRightSlider);
+    else
+    {
+        xtcItdRightLabel.setBounds({});
+        xtcItdRightSlider.setBounds({});
+    }
     takeRow(xtcAlphaLabel, xtcAlphaSlider);
     takeRow(xtcBassRolloffLabel, xtcBassRolloffSlider);
 

@@ -1,6 +1,6 @@
 param(
     [string] $Configuration = "Release",
-    [string] $Version = "2026.8.10",
+    [string] $Version = "2026.11.29",
     [string] $BuildDirectory = "build\vst3"
 )
 
@@ -52,6 +52,7 @@ New-Item -ItemType Directory -Path (Join-Path $stage "Assets\Fonts") -Force | Ou
 New-Item -ItemType Directory -Path (Join-Path $stage "Assets\Screenshots") -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $repoRoot "Assets\Fonts\Inter-LICENSE.txt") -Destination (Join-Path $stage "Assets\Fonts")
 Copy-Item -LiteralPath (Join-Path $repoRoot "Assets\Fonts\Recursive-LICENSE.txt") -Destination (Join-Path $stage "Assets\Fonts")
+Copy-Item -LiteralPath (Join-Path $repoRoot "Assets\Screenshots\natambio-asym.png") -Destination (Join-Path $stage "Assets\Screenshots")
 Copy-Item -LiteralPath (Join-Path $repoRoot "Assets\Screenshots\natambio-expanded.png") -Destination (Join-Path $stage "Assets\Screenshots")
 Copy-Item -LiteralPath (Join-Path $repoRoot "Assets\Screenshots\natambio-vst3.png") -Destination (Join-Path $stage "Assets\Screenshots")
 Copy-Item -LiteralPath (Join-Path $repoRoot "docs") -Destination (Join-Path $stage "docs") -Recurse

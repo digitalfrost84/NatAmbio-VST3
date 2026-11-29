@@ -20,6 +20,7 @@ public:
     void prepare(int sampleRate, int blockSize);
     void configureXtc(const XtcStereoConfig& config);
     void setXtcProcessor(std::unique_ptr<XtcProcessor> processor);
+    void reclaimRetiredXtcOwner() noexcept { core.reclaimRetiredXtcOwner(); }
 
     void processWithNaeTap(juce::AudioBuffer<float>& buffer,
                            juce::AudioBuffer<float>& naeTap,

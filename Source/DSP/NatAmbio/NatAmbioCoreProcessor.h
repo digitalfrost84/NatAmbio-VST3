@@ -65,6 +65,13 @@ public:
     void configureXtc(const XtcStereoConfig& config);
     void setXtcProcessor(std::unique_ptr<XtcProcessor> processor);
 
+    // Non-audio callers only. Frees an owner the audio thread retired after its
+    // crossfade. setXtcProcessor() reclaims before it publishes, so a fade that
+    // finishes between that reclaim and the next publication would otherwise
+    // keep the retire slot full and block the newest pending command until the
+    // next producer runs. Lifecycle code calls this periodically.
+    void reclaimRetiredXtcOwner() noexcept;
+
     void process(const float* left_in, const float* right_in,
                  float* left_out, float* right_out,
                  int numSamples,
@@ -113,7 +120,6 @@ private:
     void advanceWarmingXtc(const XtcStereoConfig& config, int numSamples, bool allowInstall);
     void installWarmedXtcOwner() noexcept;
     void retireFinishedXtcOwner() noexcept;
-    void reclaimRetiredXtcOwner() noexcept;
     void discardPendingXtcCommand() noexcept;
     void clearXtcOwnershipOnStoppedThread() noexcept;
     void warmXtcProcessor(XtcProcessor& processor, const XtcStereoConfig& config);
@@ -163,6 +169,8 @@ private:
     std::vector<float> naeFadeOldRight;
     std::vector<double> naeGainMainRamp;
     std::vector<double> naeGainAmbRamp;
+    std::vector<double> naeAmbBalanceRamp;
+    std::vector<double> naeMainBalanceRamp;
 
     int inputFrameFill = 0;
     int outputFifoReadPosition = 0;
@@ -178,10 +186,18 @@ private:
     // Targets taken from incoming config each block; smoothed values fed to sub-processors.
     double targetNaeGainMain = 0.0;
     double targetNaeGainAmb = 0.0;
+    double targetNaeAmbBalance = 0.0;
+    double targetNaeMainBalance = 0.0;
+    // Balances as requested by the host; the targets above additionally
+    // follow the SYM state of the active XTC filter set.
+    double requestedNaeAmbBalance = 0.0;
+    double requestedNaeMainBalance = 0.0;
     float targetXtcAmount = 1.0f;
 
     double smoothedNaeGainMain = 0.0;
     double smoothedNaeGainAmb = 0.0;
+    double smoothedNaeAmbBalance = 0.0;
+    double smoothedNaeMainBalance = 0.0;
     float smoothedXtcAmount = 1.0f;
     double gainSmoothRetentionPerSample = 0.0; // exp(-1/tau), computed in prepare()
 

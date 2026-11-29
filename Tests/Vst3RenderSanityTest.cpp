@@ -16,7 +16,9 @@ constexpr int kSampleRate = 48000;
 constexpr int kBlockSize = 512;
 constexpr int kSeconds = 3;
 constexpr int kFrames = kSampleRate * kSeconds;
-constexpr int kExpectedLatency = 5 * kBlockSize;
+// Five NAE window blocks plus the model delay of the default fractional-ITD
+// XTC design (64 samples at 48 kHz).
+constexpr int kExpectedLatency = 5 * kBlockSize + 64;
 constexpr double kRenderPeakLimit = 1.5;
 constexpr double kBypassStressPeakLimit = 4.0;
 constexpr double kPi = 3.14159265358979323846;
@@ -65,7 +67,7 @@ NatAmbioStereoConfig defaultConfig()
     config.xtc.ild_db = 14.0;
     config.xtc.ild_alpha = 1.8;
     config.xtc.ild_slope_start_hz = 200.0;
-    config.xtc.algorithm = XtcAlgorithm::Corrected;
+    config.xtc.algorithm = XtcAlgorithm::Fractional;
     config.xtc.filter_len = NatAmbioConstants::recommendedXtcFilterLen(kSampleRate);
     config.xtc.amount = 1.0f;
     return config;

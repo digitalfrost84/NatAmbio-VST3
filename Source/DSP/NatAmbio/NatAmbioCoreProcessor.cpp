@@ -99,6 +99,8 @@ void NatAmbioCoreProcessor::prepare(int sr, int bs)
     naeFadeOldRight.assign(static_cast<size_t>(blockSize), 0.0f);
     naeGainMainRamp.assign(static_cast<size_t>(blockSize), 0.0);
     naeGainAmbRamp.assign(static_cast<size_t>(blockSize), 0.0);
+    naeAmbBalanceRamp.assign(static_cast<size_t>(blockSize), 0.0);
+    naeMainBalanceRamp.assign(static_cast<size_t>(blockSize), 0.0);
 
     xtcFadeOldLeft.assign(static_cast<size_t>(blockSize), 0.0f);
     xtcFadeOldRight.assign(static_cast<size_t>(blockSize), 0.0f);
@@ -137,9 +139,15 @@ void NatAmbioCoreProcessor::prepare(int sr, int bs)
     // Initialize smoothed values to sensible defaults
     smoothedNaeGainMain = 0.0;
     smoothedNaeGainAmb = 0.0;
+    smoothedNaeAmbBalance = 0.0;
+    smoothedNaeMainBalance = 0.0;
     smoothedXtcAmount = 1.0f;
     targetNaeGainMain = 0.0;
     targetNaeGainAmb = 0.0;
+    targetNaeAmbBalance = 0.0;
+    targetNaeMainBalance = 0.0;
+    requestedNaeAmbBalance = 0.0;
+    requestedNaeMainBalance = 0.0;
     targetXtcAmount = 1.0f;
 
     xtcCrossfadeRemaining = 0;
@@ -204,6 +212,8 @@ void NatAmbioCoreProcessor::processWithNaeTap(const float* left_in, const float*
     // Update targets for smoothing (called every process; smoothing happens inside fixed block)
     targetNaeGainMain = std::isfinite(config.nae.gain_main) ? config.nae.gain_main : 0.0;
     targetNaeGainAmb = std::isfinite(config.nae.gain_amb) ? config.nae.gain_amb : 0.0;
+    requestedNaeAmbBalance = std::isfinite(config.nae.amb_balance_db) ? config.nae.amb_balance_db : 0.0;
+    requestedNaeMainBalance = std::isfinite(config.nae.main_balance_db) ? config.nae.main_balance_db : 0.0;
     targetXtcAmount = std::isfinite(config.xtc.amount)
         ? std::clamp(config.xtc.amount, 0.0f, 1.0f)
         : 0.0f;
@@ -311,11 +321,22 @@ void NatAmbioCoreProcessor::processFixedBlock(const float* left_in, const float*
 
     sanitizeInputBlock(left_in, right_in, numSamples);
 
+    // SYM compare centres the balances only while the filters it designed are
+    // the active set, so the audition switches as one: the balances start
+    // their 10 ms ramp in the block the new filters start their crossfade.
+    const bool centreBalances = (config.xtc_enabled && active_xtc_owner)
+        ? active_xtc_owner->isSymmetricCompare()
+        : config.xtc.symmetric_compare;
+    targetNaeAmbBalance = centreBalances ? 0.0 : requestedNaeAmbBalance;
+    targetNaeMainBalance = centreBalances ? 0.0 : requestedNaeMainBalance;
+
     // A first static configuration is state, not automation: start at its
     // supplied gains. Later changes retain the 10 ms per-sample smoothing.
     if (!lastEffectiveNaeConfigValid) {
         smoothedNaeGainMain = targetNaeGainMain;
         smoothedNaeGainAmb = targetNaeGainAmb;
+        smoothedNaeAmbBalance = targetNaeAmbBalance;
+        smoothedNaeMainBalance = targetNaeMainBalance;
     }
 
     // Build true per-sample dB ramps so automation keeps its 10 ms time
@@ -325,6 +346,8 @@ void NatAmbioCoreProcessor::processFixedBlock(const float* left_in, const float*
     XtcStereoConfig  xtcWorking = config.xtc;
     naeWorking.gain_main = smoothedNaeGainMain;
     naeWorking.gain_amb = smoothedNaeGainAmb;
+    naeWorking.amb_balance_db = smoothedNaeAmbBalance;
+    naeWorking.main_balance_db = smoothedNaeMainBalance;
     // Process full-wet so the FIR history remains warm even when amount is zero;
     // the smoothed wet/dry amount is applied per sample below.
     xtcWorking.amount = 1.0f;
@@ -359,14 +382,18 @@ void NatAmbioCoreProcessor::processFixedBlock(const float* left_in, const float*
                                             nae_left_out.data(), nae_right_out.data(),
                                             numSamples, naeWorking,
                                             naeGainMainRamp.data(),
-                                            naeGainAmbRamp.data());
+                                            naeGainAmbRamp.data(),
+                                            naeAmbBalanceRamp.data(),
+                                            naeMainBalanceRamp.data());
 
         if (fadingNaeActive && naeCrossfadeRemaining > 0 && fading_nae_processor) {
             fading_nae_processor->processWithGainRamps(stage_left, stage_right,
                                                        naeFadeOldLeft.data(), naeFadeOldRight.data(),
                                                        numSamples, fadingNaeConfig,
                                                        naeGainMainRamp.data(),
-                                                       naeGainAmbRamp.data());
+                                                       naeGainAmbRamp.data(),
+                                                       naeAmbBalanceRamp.data(),
+                                                       naeMainBalanceRamp.data());
 
             const int fadeLen = std::max(1, naeCrossfadeLength);
             const int fadeStart = fadeLen - naeCrossfadeRemaining;
@@ -503,8 +530,14 @@ void NatAmbioCoreProcessor::fillNaeGainRamps(int numSamples) noexcept
             + (smoothedNaeGainMain - targetNaeGainMain) * gainSmoothRetentionPerSample;
         smoothedNaeGainAmb = targetNaeGainAmb
             + (smoothedNaeGainAmb - targetNaeGainAmb) * gainSmoothRetentionPerSample;
+        smoothedNaeAmbBalance = targetNaeAmbBalance
+            + (smoothedNaeAmbBalance - targetNaeAmbBalance) * gainSmoothRetentionPerSample;
         naeGainMainRamp[static_cast<size_t>(i)] = smoothedNaeGainMain;
         naeGainAmbRamp[static_cast<size_t>(i)] = smoothedNaeGainAmb;
+        naeAmbBalanceRamp[static_cast<size_t>(i)] = smoothedNaeAmbBalance;
+        smoothedNaeMainBalance = targetNaeMainBalance
+            + (smoothedNaeMainBalance - targetNaeMainBalance) * gainSmoothRetentionPerSample;
+        naeMainBalanceRamp[static_cast<size_t>(i)] = smoothedNaeMainBalance;
     }
 }
 
@@ -788,6 +821,8 @@ void NatAmbioCoreProcessor::reset()
 
     smoothedNaeGainMain = targetNaeGainMain;
     smoothedNaeGainAmb = targetNaeGainAmb;
+    smoothedNaeAmbBalance = targetNaeAmbBalance;
+    smoothedNaeMainBalance = targetNaeMainBalance;
     smoothedXtcAmount = targetXtcAmount;
 
     resetBlockAdapter();
@@ -801,6 +836,10 @@ int NatAmbioCoreProcessor::getLatencySamples(const NatAmbioStereoConfig& config)
         latency += blockSize;
     if (nae_processor && config.nae_enabled)
         latency += nae_processor->getLatencySamples(config.nae.steps_length);
+    // The fractional-ITD design carries upstream's model delay in every
+    // filter; it is pure latency and the host has to be told.
+    if (config.xtc_enabled)
+        latency += XtcFilterDesigner::latencySamplesFor(config.xtc, sampleRate);
 
     return latency;
 }

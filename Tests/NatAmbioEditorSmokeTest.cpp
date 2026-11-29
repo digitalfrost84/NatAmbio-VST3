@@ -157,8 +157,13 @@ int main(int argc, char* argv[])
     juce::Slider* itd = nullptr;
     juce::Slider* ildAlpha = nullptr;
     juce::Slider* bassRolloff = nullptr;
+    juce::Slider* ambienceBalance = nullptr;
+    juce::Slider* frontBalance = nullptr;
+    juce::Slider* ildGainRight = nullptr;
+    juce::Slider* itdRight = nullptr;
     juce::Slider* radarResponse = nullptr;
     juce::ToggleButton* bypass = nullptr;
+    juce::ToggleButton* symCompare = nullptr;
     Radar2StatsComponent* stats = nullptr;
     XtcRadarComponent* radar = nullptr;
     ClassicRadarComponent* classicRadar = nullptr;
@@ -195,13 +200,20 @@ int main(int argc, char* argv[])
             if (slider->getName() == "XTC ITD") itd = slider;
             if (slider->getName() == "XTC ILD Alpha") ildAlpha = slider;
             if (slider->getName() == "XTC Bass Rolloff") bassRolloff = slider;
+            if (slider->getName() == "NAE Ambience Balance") ambienceBalance = slider;
+            if (slider->getName() == "NAE Front Balance") frontBalance = slider;
+            if (slider->getName() == "XTC ILD Right") ildGainRight = slider;
+            if (slider->getName() == "XTC ITD Right") itdRight = slider;
             if (slider->getName() == "Radar Response") radarResponse = slider;
         }
         if (auto* value = dynamic_cast<Radar2StatsComponent*>(&component)) stats = value;
         if (auto* value = dynamic_cast<XtcRadarComponent*>(&component)) radar = value;
         if (auto* value = dynamic_cast<ClassicRadarComponent*>(&component)) classicRadar = value;
         if (auto* button = dynamic_cast<juce::ToggleButton*>(&component))
+        {
             if (button->getName() == "Bypass") bypass = button;
+            if (button->getName() == "XTC Symmetric Compare") symCompare = button;
+        }
         if (auto* button = dynamic_cast<juce::TextButton*>(&component))
         {
             if (button->getName() == "PCA Field Visibility") fieldToggle = button;
@@ -216,7 +228,9 @@ int main(int argc, char* argv[])
     // can switch views without recreating either telemetry component. Only one
     // Response control is visible at a time, but both are real horizontal
     // faders in the editor tree.
-    if (horizontalCount != 9 || verticalCount != 2 || rotaryCount != 0)
+    // Nine original faders plus Front and Ambience Balance and the two
+    // right-speaker rows (hidden until ASYM is on, but present in the hierarchy).
+    if (horizontalCount != 13 || verticalCount != 2 || rotaryCount != 0)
     {
         std::cerr << "NatAmbio must expose nine horizontal and two vertical faders\n";
         return 1;
@@ -225,11 +239,14 @@ int main(int argc, char* argv[])
     if (outputTrim == nullptr || frontGain == nullptr || ambienceGain == nullptr
         || windowBlocks == nullptr || ildGain == nullptr || azimuth == nullptr
         || itd == nullptr || ildAlpha == nullptr || bassRolloff == nullptr
+        || ildGainRight == nullptr || itdRight == nullptr
+        || ambienceBalance == nullptr || frontBalance == nullptr
+        || ildGainRight->isVisible() || itdRight->isVisible()
         || radarResponse == nullptr
         || stats == nullptr || radar == nullptr || classicRadar == nullptr || !foundBassRolloffLabel
         || bassRolloffLegend == nullptr || ildLegend == nullptr
         || responseLegend == nullptr
-        || bypass == nullptr || fieldToggle == nullptr || foundLegacyRadiusMode
+        || bypass == nullptr || symCompare == nullptr || fieldToggle == nullptr || foundLegacyRadiusMode
         || foundLegacyBassLabel || !foundFrontLegend || !foundAmbienceLegend
         || foundLegacyNaeGainLegend)
     {

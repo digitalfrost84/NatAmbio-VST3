@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-set(NATAMBIO_VERSION "2026.8.10" CACHE STRING
+set(NATAMBIO_VERSION "2026.11.29" CACHE STRING
     "Numeric NatAmbio VST3 release version (YYYY.M.D or YYYY.M.D.N)")
 if(NOT NATAMBIO_VERSION MATCHES "^[0-9][0-9][0-9][0-9]\\.[0-9]+\\.[0-9]+(\\.[0-9]+)?$")
     message(FATAL_ERROR
@@ -232,6 +232,18 @@ if(NATAMBIO_BUILD_TESTS)
     target_link_libraries(NaePcaAnalysisTest PRIVATE natambio_core)
     add_test(NAME nae_pca_analysis COMMAND NaePcaAnalysisTest)
 
+    add_executable(NaeAmbienceBalanceTest
+        Tests/NaeAmbienceBalanceTest.cpp
+    )
+    target_link_libraries(NaeAmbienceBalanceTest PRIVATE natambio_core)
+    add_test(NAME nae_ambience_balance COMMAND NaeAmbienceBalanceTest)
+
+    add_executable(SymCompareSyncTest
+        Tests/SymCompareSyncTest.cpp
+    )
+    target_link_libraries(SymCompareSyncTest PRIVATE natambio_core)
+    add_test(NAME sym_compare_sync COMMAND SymCompareSyncTest)
+
     add_executable(NatAmbioTelemetryAbiTest
         Tests/NatAmbioTelemetryAbiTest.cpp
     )
@@ -263,6 +275,12 @@ if(NATAMBIO_BUILD_TESTS)
     )
     target_link_libraries(XtcProcessReferenceTest PRIVATE natambio_core)
     add_test(NAME xtc_process_reference COMMAND XtcProcessReferenceTest)
+
+    add_executable(XtcFractionalAsymTest
+        Tests/XtcFractionalAsymTest.cpp
+    )
+    target_link_libraries(XtcFractionalAsymTest PRIVATE natambio_core)
+    add_test(NAME xtc_fractional_asym COMMAND XtcFractionalAsymTest)
 
     add_executable(NatAmbioMusicSanityTest
         Tests/NatAmbioMusicSanityTest.cpp

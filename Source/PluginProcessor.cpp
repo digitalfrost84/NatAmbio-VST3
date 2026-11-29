@@ -78,6 +78,49 @@ void unlockSequence(volatile std::int32_t& sequence, LONG evenSequence) noexcept
                         incrementSequenceValue(incrementSequenceValue(evenSequence)));
 }
 
+// Shared views outlive the process that created them, so a writer process that
+// is terminated inside tryLockSequence()/unlockSequence() leaves an odd value
+// that no live writer will ever release. A live writer holds these locks for
+// microseconds; an odd value that has not changed for kStaleAfterMs belongs to
+// a dead writer. Take it over by advancing to the next odd value, which keeps
+// readers out until the caller's unlockSequence().
+template <typename Watch>
+bool tryLockSequenceRecovering(volatile std::int32_t& sequence,
+                               LONG& evenSequence,
+                               Watch& watch,
+                               std::uint64_t now) noexcept
+{
+    if (tryLockSequence(sequence, evenSequence))
+    {
+        watch = {};
+        return true;
+    }
+
+    auto* value = reinterpret_cast<volatile LONG*>(&sequence);
+    const LONG observed = InterlockedCompareExchange(value, 0, 0);
+    if ((observed & 1) == 0)
+    {
+        watch = {};
+        return false;
+    }
+    if (watch.firstSeenMs == 0 || watch.oddValue != static_cast<std::int32_t>(observed)
+        || now < watch.firstSeenMs)
+    {
+        watch.oddValue = static_cast<std::int32_t>(observed);
+        watch.firstSeenMs = now;
+        return false;
+    }
+    if (now - watch.firstSeenMs < natambio::telemetry::kStaleAfterMs)
+        return false;
+
+    const LONG takenOver = incrementSequenceValue(incrementSequenceValue(observed));
+    watch = {};
+    if (InterlockedCompareExchange(value, takenOver, observed) != observed)
+        return false;
+    evenSequence = incrementSequenceValue(observed);
+    return true;
+}
+
 bool lockSequenceForTeardown(volatile std::int32_t& sequence,
                              LONG& evenSequence) noexcept
 {
@@ -607,6 +650,13 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiB
         automatedConfig.nae.gain_amb = naeAmbienceGainParameter != nullptr
             ? naeAmbienceGainParameter->load(std::memory_order_relaxed)
             : PluginParameters::naeAmbienceGainDefault;
+        // SYM compare is applied by the core together with its filter set.
+        automatedConfig.nae.amb_balance_db = naeAmbienceBalanceParameter != nullptr
+            ? naeAmbienceBalanceParameter->load(std::memory_order_relaxed)
+            : PluginParameters::naeAmbienceBalanceDefault;
+        automatedConfig.nae.main_balance_db = naeFrontBalanceParameter != nullptr
+            ? naeFrontBalanceParameter->load(std::memory_order_relaxed)
+            : PluginParameters::naeFrontBalanceDefault;
         realtimeConfig = &automatedConfig;
     }
     const bool needsDryForBypass = bypassFlag || bypassDryMix > 0.0f;
@@ -1136,7 +1186,10 @@ void PluginProcessor::openSharedRealtimeState(bool createForWriter)
 void PluginProcessor::closeSharedRealtimeState()
 {
     const std::lock_guard<std::recursive_mutex> mappingLock(sharedRealtimeMappingMutex);
-    const bool wasWritable = sharedRealtimeWritable.exchange(false, std::memory_order_acq_rel);
+    // seq_cst on both sides of the writable/publisher handshake: each side
+    // writes one flag and then reads the other (store-buffer pattern), which
+    // acquire/release alone does not order.
+    const bool wasWritable = sharedRealtimeWritable.exchange(false, std::memory_order_seq_cst);
 #if ! JUCE_WINDOWS
     (void) wasWritable;
 #endif
@@ -1145,8 +1198,10 @@ void PluginProcessor::closeSharedRealtimeState()
 #if JUCE_WINDOWS
     // The audio callback may already have passed its writer check. Prevent a
     // mapped view from being unmapped underneath that in-flight publication.
-    while (sharedRealtimePublishers.load(std::memory_order_acquire) != 0)
+    while (sharedRealtimePublishers.load(std::memory_order_seq_cst) != 0)
         juce::Thread::yield();
+    // No publisher is in flight and none can start until the next open.
+    sharedSequenceLockWatches = {};
 
     const auto session = liveWriterSessionId.load(std::memory_order_relaxed);
     const auto generation = telemetryWriterGeneration.load(std::memory_order_relaxed);
@@ -1351,8 +1406,10 @@ void PluginProcessor::publishSharedWriterDirectory(size_t index, std::uint64_t n
     if (directory == nullptr || !hasValidWriterDirectoryHeader(*directory))
         return;
 
+    auto& lockWatches = sharedSequenceLockWatches[index];
     LONG directoryEven = 0;
-    if (!tryLockSequence(directory->registrySequence, directoryEven))
+    if (!tryLockSequenceRecovering(directory->registrySequence, directoryEven,
+                                   lockWatches[directoryLockSite], now))
         return;
 
     int selected = -1;
@@ -1378,7 +1435,8 @@ void PluginProcessor::publishSharedWriterDirectory(size_t index, std::uint64_t n
     {
         auto& slot = directory->slots[static_cast<size_t>(selected)];
         LONG slotEven = 0;
-        if (tryLockSequence(slot.sequence, slotEven))
+        if (tryLockSequenceRecovering(slot.sequence, slotEven,
+                                      lockWatches[directorySlotLockSite], now))
         {
             InterlockedExchange(reinterpret_cast<volatile LONG*>(&slot.occupied), 1);
             slot.heartbeatMs = now;
@@ -1417,8 +1475,8 @@ void PluginProcessor::publishSharedRealtimeState(
         || telemetryEditorInstance.load(std::memory_order_acquire))
         return;
 
-    sharedRealtimePublishers.fetch_add(1, std::memory_order_acq_rel);
-    if (!sharedRealtimeWritable.load(std::memory_order_acquire)
+    sharedRealtimePublishers.fetch_add(1, std::memory_order_seq_cst);
+    if (!sharedRealtimeWritable.load(std::memory_order_seq_cst)
         || telemetryEditorInstance.load(std::memory_order_acquire))
     {
         sharedRealtimePublishers.fetch_sub(1, std::memory_order_release);
@@ -1455,8 +1513,10 @@ void PluginProcessor::publishSharedRealtimeState(
             || session == 0 || generation == 0)
             continue;
 
+        auto& lockWatches = sharedSequenceLockWatches[index];
         LONG leaseEven = 0;
-        if (!tryLockSequence(lease->sequence, leaseEven))
+        if (!tryLockSequenceRecovering(lease->sequence, leaseEven,
+                                       lockWatches[leaseLockSite], now))
             continue;
         if (!hasValidWriterLeaseHeader(*lease))
         {
@@ -1499,7 +1559,8 @@ void PluginProcessor::publishSharedRealtimeState(
             ? natambio::telemetry::writerLeaseSignalPresent : 0u;
 
         LONG payloadEven = 0;
-        if (tryLockSequence(diagnosticsState->sequence, payloadEven))
+        if (tryLockSequenceRecovering(diagnosticsState->sequence, payloadEven,
+                                      lockWatches[diagnosticsLockSite], now))
         {
             diagnosticsState->heartbeatMs = now;
             diagnosticsState->processBlockCount = diagnostics.processBlockCount;
@@ -1513,7 +1574,9 @@ void PluginProcessor::publishSharedRealtimeState(
             unlockSequence(diagnosticsState->sequence, payloadEven);
         }
 
-        if (visualization != nullptr && tryLockSequence(liveState->sequence, payloadEven))
+        if (visualization != nullptr
+            && tryLockSequenceRecovering(liveState->sequence, payloadEven,
+                                         lockWatches[liveLockSite], now))
         {
             liveState->flags = visualization->flags;
             liveState->heartbeatMs = now;
@@ -1531,7 +1594,9 @@ void PluginProcessor::publishSharedRealtimeState(
                       std::begin(liveState->spectrumSide));
             unlockSequence(liveState->sequence, payloadEven);
         }
-        if (pcaVisualization != nullptr && tryLockSequence(pcaState->sequence, payloadEven))
+        if (pcaVisualization != nullptr
+            && tryLockSequenceRecovering(pcaState->sequence, payloadEven,
+                                         lockWatches[pcaLockSite], now))
         {
             pcaState->flags = pcaVisualization->flags;
             pcaState->heartbeatMs = now;
@@ -2190,7 +2255,13 @@ void PluginProcessor::refreshPreparedNatAmbioState(bool shouldRebuildXtc)
     preparedConfig.xtc_enabled = true;
 
     if (shouldRebuildXtc && preparedConfig.xtc_enabled)
+    {
+        // Invalidate and drain asynchronous builds first. A worker job that
+        // already passed its generation checks would otherwise publish its
+        // older filters after this synchronous replacement.
+        cancelXtcProcessorRebuilds();
         rebuildXtcProcessor(preparedConfig.xtc);
+    }
 
     refreshedConfig.getMutableConfig() = preparedConfig;
     lastNatAmbioConfig = refreshedConfig;
@@ -2206,7 +2277,11 @@ void PluginProcessor::parameterChanged(const juce::String& parameterID, float)
         || parameterID == PluginParameters::xtcIldID
         || parameterID == PluginParameters::xtcIldAlphaID
         || parameterID == PluginParameters::xtcIldSlopeStartID
-        || parameterID == PluginParameters::xtcAlgorithmID) {
+        || parameterID == PluginParameters::xtcAlgorithmID
+        || parameterID == PluginParameters::xtcAsymmetricID
+        || parameterID == PluginParameters::xtcIldRightID
+        || parameterID == PluginParameters::xtcItdRightID
+        || parameterID == PluginParameters::xtcSymmetricCompareID) {
         xtcRefreshDelayTicks.store(xtcRefreshDebounceTicks, std::memory_order_release);
         xtcRebuildPending.store(true, std::memory_order_release);
     }
@@ -2218,19 +2293,38 @@ void PluginProcessor::parameterChanged(const juce::String& parameterID, float)
 
 }
 
-void PluginProcessor::audioProcessorParameterChangeGestureBegin(juce::AudioProcessor*, int)
+namespace
 {
-    activeParameterGestures.fetch_add(1, std::memory_order_acq_rel);
+std::uint64_t gestureBit(int parameterIndex) noexcept
+{
+    return std::uint64_t { 1 } << static_cast<unsigned int>(std::clamp(parameterIndex, 0, 63));
+}
 }
 
-void PluginProcessor::audioProcessorParameterChangeGestureEnd(juce::AudioProcessor*, int)
+void PluginProcessor::audioProcessorParameterChangeGestureBegin(juce::AudioProcessor*, int parameterIndex)
 {
-    auto active = activeParameterGestures.load(std::memory_order_acquire);
-    while (active > 0
-           && !activeParameterGestures.compare_exchange_weak(
-               active, active - 1, std::memory_order_acq_rel, std::memory_order_acquire))
-    {
-    }
+    activeParameterGestureMask.fetch_or(gestureBit(parameterIndex), std::memory_order_acq_rel);
+}
+
+void PluginProcessor::audioProcessorParameterChangeGestureEnd(juce::AudioProcessor*, int parameterIndex)
+{
+    activeParameterGestureMask.fetch_and(~gestureBit(parameterIndex), std::memory_order_acq_rel);
+}
+
+void PluginProcessor::endAbandonedParameterGestures()
+{
+    const auto open = activeParameterGestureMask.load(std::memory_order_acquire);
+    if (open == 0)
+        return;
+
+    // endChangeGesture() tells the host the touch ended and, through
+    // audioProcessorParameterChangeGestureEnd(), clears the bit.
+    const auto& parameters = getParameters();
+    for (int index = 0; index < parameters.size() && index < 64; ++index)
+        if ((open & gestureBit(index)) != 0)
+            parameters.getUnchecked(index)->endChangeGesture();
+
+    activeParameterGestureMask.store(0, std::memory_order_release);
 }
 
 void PluginProcessor::timerCallback()
@@ -2350,6 +2444,15 @@ void PluginProcessor::timerCallback()
     }
 #endif
 
+#if NATAMBIO_ENABLE_XTC
+    // The audio thread retires faded XTC owners into a one-slot mailbox that
+    // only non-audio code may free. Producers free it before publishing, but a
+    // fade that completes just after that leaves the slot full and the newest
+    // command unclaimed until the next producer runs. Free it on every tick.
+    if (natambioProcessor != nullptr)
+        natambioProcessor->reclaimRetiredXtcOwner();
+#endif
+
     // A structural refresh may notify the host that latency changed. Keep it
     // behind the matching end-of-gesture, and keep latency changes out of an
     // open editor session entirely. Some hosts must stop editor-side processing
@@ -2358,7 +2461,7 @@ void PluginProcessor::timerCallback()
     // apply the latency after the editor closes, while control-instance hosts
     // apply it when they recreate the processing instance from that state.
     const bool parameterGestureActive
-        = activeParameterGestures.load(std::memory_order_acquire) > 0;
+        = activeParameterGestureMask.load(std::memory_order_acquire) != 0;
     const bool editorActive = getActiveEditor() != nullptr;
 
     if (!parameterGestureActive && xtcRebuildPending.load(std::memory_order_acquire)) {
@@ -2454,6 +2557,8 @@ void PluginProcessor::cacheParameterPointers()
     outputTrimParameter = apvts.getRawParameterValue(PluginParameters::outputTrimID);
     naeFrontGainParameter = apvts.getRawParameterValue(PluginParameters::naeFrontGainID);
     naeAmbienceGainParameter = apvts.getRawParameterValue(PluginParameters::naeAmbienceGainID);
+    naeAmbienceBalanceParameter = apvts.getRawParameterValue(PluginParameters::naeAmbienceBalanceID);
+    naeFrontBalanceParameter = apvts.getRawParameterValue(PluginParameters::naeFrontBalanceID);
 }
 
 void PluginProcessor::publishRealtimeNatAmbioConfig(const NatAmbioStereoConfig& config)
@@ -2585,6 +2690,10 @@ void PluginProcessor::registerParameterListeners()
     apvts.addParameterListener(PluginParameters::xtcIldAlphaID, this);
     apvts.addParameterListener(PluginParameters::xtcIldSlopeStartID, this);
     apvts.addParameterListener(PluginParameters::xtcAlgorithmID, this);
+    apvts.addParameterListener(PluginParameters::xtcAsymmetricID, this);
+    apvts.addParameterListener(PluginParameters::xtcIldRightID, this);
+    apvts.addParameterListener(PluginParameters::xtcItdRightID, this);
+    apvts.addParameterListener(PluginParameters::xtcSymmetricCompareID, this);
     apvts.addParameterListener(PluginParameters::naeWindowLengthID, this);
 }
 
@@ -2596,6 +2705,10 @@ void PluginProcessor::unregisterParameterListeners()
     apvts.removeParameterListener(PluginParameters::xtcIldAlphaID, this);
     apvts.removeParameterListener(PluginParameters::xtcIldSlopeStartID, this);
     apvts.removeParameterListener(PluginParameters::xtcAlgorithmID, this);
+    apvts.removeParameterListener(PluginParameters::xtcAsymmetricID, this);
+    apvts.removeParameterListener(PluginParameters::xtcIldRightID, this);
+    apvts.removeParameterListener(PluginParameters::xtcItdRightID, this);
+    apvts.removeParameterListener(PluginParameters::xtcSymmetricCompareID, this);
     apvts.removeParameterListener(PluginParameters::naeWindowLengthID, this);
 }
 
@@ -2681,6 +2794,19 @@ void PluginProcessor::setStateInformation(const void* data, int sizeInBytes)
                                    PluginParameters::xtcIldSlopeStartDefault);
             appendDefaultIfMissing(PluginParameters::xtcAlgorithmID,
                                    static_cast<float>(PluginParameters::xtcAlgorithmDefault));
+            // Parameters appended with the asymmetric XTC port.
+            appendDefaultIfMissing(PluginParameters::naeAmbienceBalanceID,
+                                   PluginParameters::naeAmbienceBalanceDefault);
+            appendDefaultIfMissing(PluginParameters::naeFrontBalanceID,
+                                   PluginParameters::naeFrontBalanceDefault);
+            appendDefaultIfMissing(PluginParameters::xtcAsymmetricID,
+                                   PluginParameters::xtcAsymmetricDefault ? 1.0f : 0.0f);
+            appendDefaultIfMissing(PluginParameters::xtcIldRightID,
+                                   PluginParameters::xtcIldRightDefault);
+            appendDefaultIfMissing(PluginParameters::xtcItdRightID,
+                                   PluginParameters::xtcItdRightDefault);
+            appendDefaultIfMissing(PluginParameters::xtcSymmetricCompareID,
+                                   PluginParameters::xtcSymmetricCompareDefault ? 1.0f : 0.0f);
 
             const float restoredRadarResponse = PluginState::sanitiseRadarResponseMs(
                 static_cast<float>(restoredState.getProperty(

@@ -69,7 +69,8 @@ int main()
         return fail("state restore before processing setup must not publish guessed latency");
     inactiveStateLoadedProcessor.setRateAndBufferSizeDetails(48000.0, 512);
     inactiveStateLoadedProcessor.prepareToPlay(48000.0, 512);
-    if (inactiveStateLoadedProcessor.getLatencySamples() != 5 * 512)
+    // NAE window plus the 64-sample model delay of the default XTC design.
+    if (inactiveStateLoadedProcessor.getLatencySamples() != 5 * 512 + 64)
         return fail("state-loaded processor must publish exact latency during activation");
     inactiveStateLoadedProcessor.releaseResources();
 

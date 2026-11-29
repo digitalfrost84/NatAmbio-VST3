@@ -75,6 +75,7 @@ Radar2PluginEditor::~Radar2PluginEditor()
     setLookAndFeel(nullptr);
     controlPanel.reset();
     lookAndFeel.reset();
+    processor.endAbandonedParameterGestures();
 }
 
 void Radar2PluginEditor::paint(juce::Graphics& g)

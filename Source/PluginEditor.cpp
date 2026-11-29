@@ -33,6 +33,7 @@ PluginEditor::~PluginEditor()
     setLookAndFeel(nullptr);
     editorWindow.reset();
     lookAndFeel.reset();
+    processor.endAbandonedParameterGestures();
 }
 
 void PluginEditor::paint(juce::Graphics& g)

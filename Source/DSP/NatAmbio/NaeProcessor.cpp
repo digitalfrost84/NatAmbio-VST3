@@ -136,7 +136,9 @@ void NaeProcessor::processWithGainRamps(const float* left_in, const float* right
                                         int numSamples,
                                         const NaeStereoConfig& config,
                                         const double* gainMainDb,
-                                        const double* gainAmbDb)
+                                        const double* gainAmbDb,
+                                        const double* ambBalanceDb,
+                                        const double* mainBalanceDb)
 {
     if (!left_in || !right_in || !left_out || !right_out) {
         return;
@@ -165,7 +167,7 @@ void NaeProcessor::processWithGainRamps(const float* left_in, const float* right
     
     // Apply PCA transform
     applyPcaTransform(left_in, right_in, numSamples, config, left_out, right_out,
-                      gainMainDb, gainAmbDb);
+                      gainMainDb, gainAmbDb, ambBalanceDb, mainBalanceDb);
 
     if (rearMode)
         shiftRearCorrelation();
@@ -320,7 +322,9 @@ void NaeProcessor::applyPcaTransform(const float* left, const float* right,
                                      int num_samples, const NaeStereoConfig& config,
                                      float* left_out, float* right_out,
                                      const double* gainMainDb,
-                                     const double* gainAmbDb)
+                                     const double* gainAmbDb,
+                                     const double* ambBalanceDb,
+                                     const double* mainBalanceDb)
 {
     (void) left;
     (void) right;
@@ -362,6 +366,10 @@ void NaeProcessor::applyPcaTransform(const float* left, const float* right,
 
             const double scalarGainMain = NatAmbioConstants::db_to_linear(config.gain_main);
             const double scalarGainAmb = NatAmbioConstants::db_to_linear(config.gain_amb);
+            const double scalarBalanceDb = std::isfinite(config.amb_balance_db)
+                ? config.amb_balance_db : 0.0;
+            const double scalarMainBalanceDb = std::isfinite(config.main_balance_db)
+                ? config.main_balance_db : 0.0;
             for (int i = 0; i < num_samples; ++i) {
                 const double left_main = (pca.mid_left[i] + pca.mid_right[i]) / norm_covsteps;
                 const double right_main = (pca.mid_left[i] - pca.mid_right[i]) / norm_covsteps;
@@ -372,8 +380,29 @@ void NaeProcessor::applyPcaTransform(const float* left, const float* right,
                 const double gainAmb = gainAmbDb != nullptr
                     ? NatAmbioConstants::db_to_linear(gainAmbDb[i]) : scalarGainAmb;
 
-                left_out[i] = static_cast<float>(gainMain * left_main + gainAmb * left_amb);
-                right_out[i] = static_cast<float>(gainMain * right_main + gainAmb * right_amb);
+                // NatAmbio VST3 extension: ambience balance. Only the far side
+                // is attenuated, so 0 dB is bit-identical to upstream and the
+                // control never adds gain.
+                const double balanceDb = ambBalanceDb != nullptr ? ambBalanceDb[i] : scalarBalanceDb;
+                double gainAmbLeft = gainAmb;
+                double gainAmbRight = gainAmb;
+                if (balanceDb > 0.0)
+                    gainAmbLeft *= NatAmbioConstants::db_to_linear(-balanceDb);
+                else if (balanceDb < 0.0)
+                    gainAmbRight *= NatAmbioConstants::db_to_linear(balanceDb);
+
+                // Same tilt for the principal component.
+                const double mainBalanceDbNow = mainBalanceDb != nullptr
+                    ? mainBalanceDb[i] : scalarMainBalanceDb;
+                double gainMainLeft = gainMain;
+                double gainMainRight = gainMain;
+                if (mainBalanceDbNow > 0.0)
+                    gainMainLeft *= NatAmbioConstants::db_to_linear(-mainBalanceDbNow);
+                else if (mainBalanceDbNow < 0.0)
+                    gainMainRight *= NatAmbioConstants::db_to_linear(mainBalanceDbNow);
+
+                left_out[i] = static_cast<float>(gainMainLeft * left_main + gainAmbLeft * left_amb);
+                right_out[i] = static_cast<float>(gainMainRight * right_main + gainAmbRight * right_amb);
             }
         }
 

@@ -45,6 +45,20 @@ void NatAmbioConfig::updateFromAPVTS(
         config.nae.steps_length = blocks * std::max(1, blockSize);
     }
 
+    if (const auto* parameter =
+            apvts.getRawParameterValue(PluginParameters::naeAmbienceBalanceID)) {
+        config.nae.amb_balance_db = std::clamp(parameter->load(),
+                                               PluginParameters::naeAmbienceBalanceMin,
+                                               PluginParameters::naeAmbienceBalanceMax);
+    }
+
+    if (const auto* parameter =
+            apvts.getRawParameterValue(PluginParameters::naeFrontBalanceID)) {
+        config.nae.main_balance_db = std::clamp(parameter->load(),
+                                                PluginParameters::naeFrontBalanceMin,
+                                                PluginParameters::naeFrontBalanceMax);
+    }
+
     // Read XTC parameters
     if (const auto* parameter =
             apvts.getRawParameterValue(PluginParameters::xtcAzimuthID)) {
@@ -74,13 +88,53 @@ void NatAmbioConfig::updateFromAPVTS(
             PluginParameters::xtcIldSlopeStartMax);
     }
 
+    // The plug-in always designs on the upstream 1.1.2 fractional-ITD path.
+    // The XTC Algorithm parameter is kept so saved states still load, but it
+    // no longer selects the design; the earlier designs remain reachable
+    // only through XtcStereoConfig directly, for the parity tests.
+    config.xtc.algorithm = XtcAlgorithm::Fractional;
+
     if (const auto* parameter =
-            apvts.getRawParameterValue(PluginParameters::xtcAlgorithmID)) {
-        const int algorithm = std::clamp(
-            static_cast<int>(std::lround(parameter->load())), 0, 1);
-        config.xtc.algorithm = static_cast<XtcAlgorithm>(algorithm);
+            apvts.getRawParameterValue(PluginParameters::xtcAsymmetricID)) {
+        config.xtc.asymmetric = parameter->load() > 0.5f;
+    }
+
+    if (const auto* parameter =
+            apvts.getRawParameterValue(PluginParameters::xtcIldRightID)) {
+        config.xtc.ild_db_right = std::clamp(parameter->load(),
+                                             PluginParameters::xtcIldMin,
+                                             PluginParameters::xtcIldMax);
+    }
+
+    if (const auto* parameter =
+            apvts.getRawParameterValue(PluginParameters::xtcItdRightID)) {
+        config.xtc.itd_us_right = static_cast<int>(std::lround(
+            std::clamp(parameter->load(),
+                       PluginParameters::xtcItdMin,
+                       PluginParameters::xtcItdMax)));
     }
     
+    // Symmetric compare: audition the plain symmetric setup. The stored
+    // right-speaker and balance values stay untouched; only the design and
+    // the per-block balances are overridden. The symmetric reference is the
+    // gentler of the two sides (the larger ILD attenuation, with that side's
+    // ITD): in a one-sided reflective room the reflective side runs the
+    // weaker cancellation, and that is the value one would choose for a
+    // symmetric setup there.
+    if (const auto* parameter =
+            apvts.getRawParameterValue(PluginParameters::xtcSymmetricCompareID)) {
+        if (parameter->load() > 0.5f) {
+            if (config.xtc.asymmetric && config.xtc.ild_db_right > config.xtc.ild_db) {
+                config.xtc.ild_db = config.xtc.ild_db_right;
+                config.xtc.itd_us = config.xtc.itd_us_right;
+            }
+            config.xtc.asymmetric = false;
+            // The balances are centred by the core while these filters
+            // play (see XtcStereoConfig::symmetric_compare), not here.
+            config.xtc.symmetric_compare = true;
+        }
+    }
+
     // NAE is always active (no separate enable flag)
     config.nae_enabled = true;
     

@@ -116,6 +116,13 @@ struct NaeStereoConfig {
     double gain_main = 0.0;           // Main component gain (dB)
     double gain_amb = -6.0;           // Ambient component gain (dB)
     double gain_surr = 0.0;           // Rear/beta surround component gain (dB)
+
+    // NatAmbio VST3 extension (not in upstream). Left/right tilt of the
+    // extracted ambience only, in dB. Positive attenuates the left ambience
+    // output by that amount, negative attenuates the right. 0 = upstream.
+    double amb_balance_db = 0.0;
+    // Same tilt for the principal (front) component.
+    double main_balance_db = 0.0;
     
     // Processing window
     // From upstream s_nae.steps_length
@@ -129,9 +136,20 @@ struct NaeStereoConfig {
 
 // Simplified from upstream struct xtc for VST3 stereo mode
 // Reference: upstream src/structs.hpp lines 120-130
+// Upstream 1.1.x model delay: the bulk delay the fractional-ITD path adds to
+// every filter so a two-sided fractional shift is not clipped at n = 0. It is
+// a DURATION (1.33 ms): XTC_MODEL_DELAY_REF_SAMPLES taps at the reference rate,
+// scaled to the rate in use by XtcFilterDesigner::modelDelaySamples().
+constexpr int XTC_MODEL_DELAY_REF_SAMPLES = 64;
+constexpr int XTC_MODEL_DELAY_REF_RATE = 48000;
+
 enum class XtcAlgorithm : int {
     Legacy = 0,
-    Corrected = 1
+    Corrected = 1,
+    // Upstream 1.1.2 (commit 491606b): the cancellation ladder is evaluated in
+    // the frequency domain at the exact, unrounded ITD, and the model delay
+    // above keeps the fractional shift causal. Reports that delay as latency.
+    Fractional = 2
 };
 
 struct XtcStereoConfig {
@@ -152,6 +170,20 @@ struct XtcStereoConfig {
     // VST3 control parameters
     float amount = 1.0f;                                // Crosstalk cancellation amount (0.0 = off, 1.0 = full)
     XtcAlgorithm algorithm = XtcAlgorithm::Corrected;
+
+    // Port of upstream lib/xtc_asym.c (1.1.2). When set, the right speaker
+    // gets its own ITD and ILD step and the two cross filters differ; the
+    // left speaker uses itd_us / ild_db. Azimuth, alpha and the bass rolloff
+    // are shared. Asymmetric design always runs on the fractional path.
+    bool asymmetric = false;
+    int itd_us_right = XTC_ITD_DEFAULT_US;
+    double ild_db_right = XTC_ILD_DEFAULT_DB;
+
+    // Set when this design is the SYM-compare audition. The core centres the
+    // NAE balances exactly while a filter set built this way is the active
+    // one, so balance and filters switch together instead of the balances
+    // jumping ahead of the debounced, asynchronous filter rebuild.
+    bool symmetric_compare = false;
 };
 
 // ============================================================================

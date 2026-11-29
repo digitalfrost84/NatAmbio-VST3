@@ -65,6 +65,9 @@ public:
      * This allocates and must be called outside the realtime audio callback.
      */
     void configure(const XtcStereoConfig& config);
+
+    /** True when the installed filters are the SYM-compare design. */
+    bool isSymmetricCompare() const noexcept { return builtForSymmetricCompare; }
     
     /**
      * @brief Process stereo audio with XTC crosstalk cancellation.
@@ -109,6 +112,9 @@ public:
      *         for the optional bass-preserving treatment.
      */
     int getLatencySamples() const;
+
+    /** True when the installed design has two distinct cross filters. */
+    bool isAsymmetric() const noexcept { return asymmetricActive; }
     
 private:
     // Configuration
@@ -123,6 +129,18 @@ private:
     std::vector<float> sideBlock;
     std::vector<float> midWet;
     std::vector<float> sideWet;
+
+    // Asymmetric XTC (two distinct cross filters): the mid/side shortcut no
+    // longer applies, so each speaker feed is direct*own + cross*other.
+    bool asymmetricActive = false;
+    NatAmbio::PartitionedConvolver directLeftConvolver;
+    NatAmbio::PartitionedConvolver directRightConvolver;
+    NatAmbio::PartitionedConvolver crossLeftConvolver;
+    NatAmbio::PartitionedConvolver crossRightConvolver;
+    std::vector<float> directWetLeft;
+    std::vector<float> directWetRight;
+    std::vector<float> crossWetLeft;
+    std::vector<float> crossWetRight;
     
     /**
      * @brief Generate binaural filter impulse responses.
@@ -137,6 +155,8 @@ private:
      * @param config XTC configuration
      */
     void generateBinauralFilters(const XtcStereoConfig& config);
+
+    bool builtForSymmetricCompare = false;
 };
 
 #endif  // XTC_PROCESSOR_H

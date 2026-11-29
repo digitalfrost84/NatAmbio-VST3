@@ -85,6 +85,14 @@ public:
     juce::AudioProcessorValueTreeState& getAPVTS() { return apvts; }
     const juce::AudioProcessorValueTreeState& getAPVTS() const { return apvts; }
 
+    /**
+     * Ends every parameter gesture that the editor began but never finished.
+     * Editors call this from their destructor: a window closed while a control
+     * is held never delivers mouseUp, and an open gesture would otherwise keep
+     * structural XTC/NAE refreshes deferred for the life of this instance.
+     */
+    void endAbandonedParameterGestures();
+
     /** UI-only Radar ballistics state; deliberately not host-automatable. */
     float getRadarResponseMs() const noexcept
     {
@@ -164,6 +172,8 @@ private:
     std::atomic<float>* outputTrimParameter = nullptr;
     std::atomic<float>* naeFrontGainParameter = nullptr;
     std::atomic<float>* naeAmbienceGainParameter = nullptr;
+    std::atomic<float>* naeAmbienceBalanceParameter = nullptr;
+    std::atomic<float>* naeFrontBalanceParameter = nullptr;
 
     // DSP processors
     std::unique_ptr<NatAmbioStereoProcessor> natambioProcessor;
@@ -188,7 +198,9 @@ private:
     std::atomic<bool> latencyRefreshPending { false };
     std::atomic<int> xtcRefreshDelayTicks { 0 };
     std::atomic<int> naeWindowRefreshDelayTicks { 0 };
-    std::atomic<int> activeParameterGestures { 0 };
+    // One bit per parameter index with an open change gesture. A set instead
+    // of a counter makes a repeated begin or a missing end self-limiting.
+    std::atomic<std::uint64_t> activeParameterGestureMask { 0 };
     std::atomic<int> preparedBlockSize { 256 };
     std::atomic<bool> preparedForPlayback { false };
     std::atomic<int> internalBypassDelaySamples { 0 };
@@ -217,6 +229,20 @@ private:
     mutable std::array<void*, 2> sharedWriterDirectoryHandles {};
     mutable std::array<void*, 2> sharedWriterDirectoryStates {};
     std::array<int, 2> sharedWriterDirectorySlots { -1, -1 };
+
+    // Audio-thread-only bookkeeping for shared sequence locks whose writer
+    // process died while holding them (odd value that never changes).
+    struct SequenceLockWatch
+    {
+        std::int32_t oddValue = 0;
+        std::uint64_t firstSeenMs = 0;
+    };
+    enum SequenceLockSite : size_t
+    {
+        leaseLockSite, diagnosticsLockSite, liveLockSite, pcaLockSite,
+        directoryLockSite, directorySlotLockSite, sequenceLockSiteCount
+    };
+    std::array<std::array<SequenceLockWatch, sequenceLockSiteCount>, 2> sharedSequenceLockWatches {};
     std::atomic<bool> sharedRealtimeWritable { false };
     std::atomic<bool> sharedRealtimeGlobalRendezvous { false };
     std::atomic<std::uint32_t> sharedRealtimeOwnedMask { 0 };
