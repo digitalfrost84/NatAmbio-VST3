@@ -1,15 +1,34 @@
+<div align="center">
+
+<img src="Assets/icon.svg" alt="NatAmbio VST3" width="76" height="76">
+
 # NatAmbio VST3
 
-A cross-platform VST3 port of Raul Fernández Ortega's
-[NatAmbio](https://github.com/raul-fernandez-ortega/natambio) — combining NAE
-(Natural Ambience Extraction) and XTC (crosstalk cancellation) in a single
-stereo plug-in.
+**Cross-platform VST3 port of Raul Fernández Ortega's NatAmbio — combining Natural Ambience Extraction (NAE) and Crosstalk Cancellation (XTC) in a single stereo plug-in.**
 
-<img src="Assets/Screenshots/natambio-vst3.png" alt="NatAmbio VST3 compact editor view" width="480">
+[![VST3 Build](https://github.com/digitalfrost84/NatAmbio-VST3/actions/workflows/vst3.yml/badge.svg)](https://github.com/digitalfrost84/NatAmbio-VST3/actions/workflows/vst3.yml)
+[![Upstream Parity](https://github.com/digitalfrost84/NatAmbio-VST3/actions/workflows/upstream-parity.yml/badge.svg)](https://github.com/digitalfrost84/NatAmbio-VST3/actions/workflows/upstream-parity.yml)
+[![Release](https://img.shields.io/github/v/release/digitalfrost84/NatAmbio-VST3?label=Release)](https://github.com/digitalfrost84/NatAmbio-VST3/releases/latest)
+[![C++20](https://img.shields.io/badge/C%2B%2B-20%20%2F%20JUCE%208-00599C?logo=cplusplus&logoColor=white)](CMakeLists.txt)
+[![License: GPLv3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
-NatAmbio opens in this compact view with just the sound controls. Clicking the
-chevron on the right edge expands the technical view: Output Trim, Bypass, live
-system readouts, and the [NAE PCA field](docs/VISUALIZATION.md).
+[Screenshots](#screenshots) · [Features](#whats-in-here) · [Upstream Parity](#relation-to-upstream-natambio) · [Quick Start](#quick-start--tuning) · [Install](#install) · [Build & Test](#building--testing)
+
+*Independent VST3 adaptation inspired by [raul-fernandez-ortega/natambio](https://github.com/raul-fernandez-ortega/natambio).*
+
+</div>
+
+---
+
+## Screenshots
+
+| Compact View — Essential Sound Controls | Expanded View — Telemetry, Trim & NAE PCA Field |
+|---|---|
+| ![NatAmbio VST3 compact editor view](Assets/Screenshots/natambio-vst3.png) | ![NatAmbio VST3 expanded view](Assets/Screenshots/natambio-expanded.png) |
+
+NatAmbio opens in the compact view with just the sound controls. Clicking the chevron on the right edge expands the technical view: Output Trim, Bypass, live system readouts, and the [NAE PCA field](docs/VISUALIZATION.md).
+
+---
 
 ## What's in here
 
